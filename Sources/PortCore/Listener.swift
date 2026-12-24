@@ -5,7 +5,7 @@ public enum Kind: String, Codable, Sendable {
     /// macOS or another user's process
     case system
     case airplay
-    /// A Claude, Grok, editor or terminal session itself
+    /// An agent, editor or terminal session itself
     case session
     /// A normal app or helper that isn't a dev server
     case app
@@ -55,10 +55,10 @@ public struct Listener: Identifiable, Hashable, Sendable {
     public var whyNotStoppable: String? {
         switch kind {
         case .dev, .database: return nil
-        case .docker: return container == nil ? "This belongs to Docker, but the container wasn't found. PortPilot never stops Docker itself." : nil
+        case .docker: return container == nil ? "This belongs to Docker, but the container wasn't found. PortCaptain never stops Docker itself." : nil
         case .system: return "This is a macOS system process or belongs to another user."
         case .airplay: return Listener.airplayHelp
-        case .session: return "This is a running \(label ?? "session"). PortPilot never stops sessions."
+        case .session: return "This is a running \(label ?? "session"). PortCaptain never stops sessions."
         case .app: return "This is an app, not a dev server. Quit it from the app itself."
         }
     }

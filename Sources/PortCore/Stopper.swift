@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 public enum StopError: LocalizedError {
-    /// PortPilot will not stop this
+    /// PortCaptain will not stop this
     case refused(String)
     /// The process or port is no longer what was shown
     case changed(String)
@@ -22,6 +22,8 @@ public struct StopPlan: Sendable {
     public let neighbours: Set<ProcessIdentity>
     /// A watcher such as nodemon above this server, which could start it again
     public var watcher: Watcher?
+    /// How to start it again. nil if its command can't be repeated with certainty.
+    public var launch: Launch?
     var targets: [ProcessSummary] { [listener.process] + listener.workers }
 }
 
@@ -75,23 +77,25 @@ public final class Stopper: Sendable {
     /// Tests pass their own `send` to prove that no signal is sent.
     init(scanner: PortScanner, send: @escaping @Sendable (Int32, Int32) -> Int32) { self.scanner = scanner; self.send = send }
 
-    public func plan(_ l: Listener) throws -> StopPlan {
+    /// - Parameter restartable: also note how the server was started, to start it again later
+    public func plan(_ l: Listener, restartable: Bool = false) throws -> StopPlan {
         let raw = try scanner.sockets()
         let mine = Set([l.pid] + l.workers.map(\.pid))
         let others = Set(raw.filter { $0.port == l.port && !mine.contains($0.pid) }.compactMap { ProcessReader.identity($0.pid) })
         let ancestors = ProcessReader.ancestors(of: l.pid)
         return StopPlan(listener: l, ancestors: ancestors,
-                        otherPorts: Set(raw.filter { $0.pid == l.pid && $0.port != l.port }.map(\.port)).sorted(), neighbours: others, watcher: runningWatcher(ancestors))
+                        otherPorts: Set(raw.filter { $0.pid == l.pid && $0.port != l.port }.map(\.port)).sorted(), neighbours: others, watcher: runningWatcher(ancestors),
+                        launch: restartable ? Launch.capture(l, ancestors: ancestors) : nil)
     }
 
     // MARK: safety
 
-    /// Hard rules that hold for every signal PortPilot sends.
+    /// Hard rules that hold for every signal PortCaptain sends.
     static func refusal(_ p: ProcessSummary) -> String? {
-        if p.pid <= 1 { return "PortPilot never stops macOS itself." }
+        if p.pid <= 1 { return "PortCaptain never stops macOS itself." }
         if p.uid != getuid() { return "\(p.name) belongs to another user." }
         if p.pid == getpid() || ProcessReader.ancestors(of: getpid()).contains(where: { $0.pid == p.pid }) {
-            return "\(p.name) is running PortPilot itself."
+            return "\(p.name) is running PortCaptain itself."
         }
         if let t = SessionClassifier.tool(path: p.path, args: p.args) { return "\(p.name) (PID \(p.pid)) is a running \(t.rawValue) session." }
         if SessionClassifier.isInteractiveShell(p) { return "\(p.name) (PID \(p.pid)) is a terminal session." }

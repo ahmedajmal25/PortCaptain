@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var model: AppModel
+    var place = "menu"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -15,7 +16,7 @@ struct ContentView: View {
         .frame(width: 440)
         // The default menu material lets a bright page shine through and weakens the grey text.
         .background(Color(nsColor: .windowBackgroundColor).opacity(0.95).ignoresSafeArea())
-        .background(WindowVisibility { model.setVisible($0) })
+        .background(WindowVisibility { [place] in model.setVisible($0, place: place) })
     }
 
     private var header: some View {
@@ -27,7 +28,7 @@ struct ContentView: View {
                                                startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 8))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("PortPilot").font(.headline)
+                    Text("PortCaptain").font(.headline)
                     Text(model.summary).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -38,9 +39,10 @@ struct ContentView: View {
                     .buttonStyle(.borderless).disabled(model.scanning).help("Refresh").accessibilityLabel("Refresh")
                 Menu {
                     Toggle("Show all", isOn: $model.showAll)
+                    Toggle("Open with \(HotKey.label)", isOn: Binding(get: { model.hotKeyOn }, set: { model.setHotKey($0) }))
                     Toggle("Launch at login", isOn: Binding(get: { model.loginStatus == .enabled }, set: { model.setLaunchAtLogin($0) }))
                     Divider()
-                    Button("Quit PortPilot") { NSApplication.shared.terminate(nil) }
+                    Button("Quit PortCaptain") { NSApplication.shared.terminate(nil) }
                 } label: { Image(systemName: "gearshape") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Options")
             }
@@ -58,7 +60,7 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var list: some View {
-        let groups = model.groups
+        let groups = model.groups, stopped = model.recentlyStopped
         VStack(spacing: 0) {
             if let e = model.error {
                 Notice(icon: "exclamationmark.triangle.fill", title: "Can't read the ports", text: e, tone: .caution) {
@@ -73,13 +75,16 @@ struct ContentView: View {
             }
             if !model.loaded {
                 ProgressView().controlSize(.small).padding(30)
-            } else if groups.isEmpty, model.error == nil, model.answer == nil {
+            } else if groups.isEmpty, stopped.isEmpty || model.search.isEmpty, model.error == nil, model.answer == nil {
                 Notice(icon: model.search.isEmpty ? "powerplug.fill" : "magnifyingglass", title: model.search.isEmpty ? "No dev servers running" : "Nothing found",
                        text: model.search.isEmpty ? "Servers appear here as soon as they start." : nil) { EmptyView() }
             }
-            if !groups.isEmpty {
+            if !groups.isEmpty || !stopped.isEmpty {
                 SlimScrollView {
-                    VStack(spacing: 5) { ForEach(groups) { GroupView(group: $0, model: model) } }
+                    VStack(spacing: 5) {
+                        ForEach(groups) { GroupView(group: $0, model: model) }
+                        if !stopped.isEmpty { StoppedView(list: stopped, model: model) }
+                    }
                         .padding(.horizontal, 10).padding(.bottom, 10)
                 }
                 .frame(maxHeight: min(model.card == nil ? 640 : 380, (NSScreen.main?.visibleFrame.height ?? 800) - (model.card == nil ? 170 : 430)))
@@ -174,6 +179,39 @@ struct GroupView: View {
     }
 }
 
+/// Servers stopped from this window, ready to start again
+struct StoppedView: View {
+    let list: [Stopped]
+    @ObservedObject var model: AppModel
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack {
+                Text("Recently stopped").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer()
+                if list.count > 1 { Button("Start all") { model.startAgain(list) }.buttonStyle(SoftButton(tone: .good, quiet: true)).disabled(model.busy) }
+            }
+            .padding(.top, 6).padding(.horizontal, 4)
+            ForEach(list) { s in
+                HStack(spacing: 10) {
+                    Text(String(s.listener.port)).font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(.secondary).frame(width: 64)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(Format.clean(s.listener.title)).font(.callout.weight(.medium)).lineLimit(1)
+                        Text(Format.clean(s.launch.command)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(Format.clean(s.launch.command))
+                    }
+                    Spacer(minLength: 0)
+                    Button { model.startAgain([s]) } label: { Image(systemName: "play.fill").font(.system(size: 10)).frame(width: 14, height: 16) }
+                        .buttonStyle(SoftButton(tone: .good, quiet: true)).disabled(model.busy)
+                        .help("Start again").accessibilityLabel("Start \(s.listener.title) again")
+                    Button { model.stopped.removeAll { $0.id == s.id } } label: { Image(systemName: "xmark").font(.system(size: 10)) }
+                        .buttonStyle(.borderless).foregroundStyle(.secondary).help("Remove from this list").accessibilityLabel("Remove \(s.listener.title) from this list")
+                }
+                .padding(.leading, 6).padding(.trailing, 12).padding(.vertical, 5)
+                .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 10))
+            }
+        }
+    }
+}
+
 struct PlaceLine: View {
     let branch: String?, folder: String?, short: String?
     /// The folder tells more than the package name, so make it stand out
@@ -234,6 +272,16 @@ struct RowView: View {
         .padding(.leading, 6).padding(.trailing, 10).padding(.vertical, 5)
         .background(Color.primary.opacity(hovering ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 10))
         .onHover { hovering = $0 }
+        .contextMenu {
+            if l.kind == .dev || l.kind == .docker { Button("Open in browser") { model.openBrowser(l) }; Button("Copy address") { model.copy(model.address(l)) } }
+            Button("Copy port") { model.copy(String(l.port)) }
+            if l.kind == .dev || l.kind == .database { Button("Show folder") { model.openFolder(l) } }
+            if l.canStop {
+                Divider()
+                if l.kind == .dev { Button("Restart…") { model.askRestart(l) }.disabled(model.busy) }
+                Button(l.kind == .docker ? "Stop container…" : "Kill…") { model.askStop(l) }.disabled(model.busy)
+            }
+        }
     }
 
     private func toggle() { if open { model.expanded.remove(l.id) } else { model.expanded.insert(l.id) } }
@@ -315,9 +363,10 @@ struct RowView: View {
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 5))
             if !l.canStop, let why = l.whyNotStoppable { Text(why) }
             HStack {
-                if l.kind == .dev || l.kind == .docker { Button("Open in browser") { model.openBrowser(l) } }
-                if l.kind == .dev || l.kind == .database { Button("Show folder") { model.openFolder(l) } }
+                if l.kind == .dev || l.kind == .docker { Button("Open") { model.openBrowser(l) }.help("Open in browser") }
+                if l.kind == .dev || l.kind == .database { Button("Folder") { model.openFolder(l) }.help("Show folder") }
                 Button("Copy port") { model.copy(String(l.port)) }
+                if l.kind == .dev { Button("Restart") { model.askRestart(l) }.disabled(model.busy) }
             }
             .buttonStyle(SoftButton(tone: .neutral))
         }
@@ -342,7 +391,7 @@ struct CardView: View {
         case .confirm, .confirmDatabase, .confirmGroup, .force: return .danger
         case .watcher, .problem: return .caution
         case .success: return .good
-        case .working: return Tone.accent
+        case .working, .confirmRestart: return Tone.accent
         }
     }
     private var main: SoftButton { SoftButton(tone: .danger, filled: true) }
@@ -397,6 +446,11 @@ struct CardView: View {
                 if p.listener.brewService != nil { Button("Stop Homebrew service") { model.stop(p, .brew) }.buttonStyle(main) }
                 else { Button("Stop database", role: .destructive) { model.stop(p, .term) }.buttonStyle(main) }
             }
+        case .confirmRestart(let p):
+            title("Restart \(p.listener.title) on port \(p.listener.port)?")
+            text("This stops the server and runs the same command again:")
+            processes([p.launch?.command ?? "", "in \(Format.path(p.launch?.folder ?? ""))"])
+            HStack { Spacer(); cancel; Button("Restart") { model.restart(p) }.keyboardShortcut(.defaultAction).buttonStyle(SoftButton(tone: .accent, filled: true)) }
         case .confirmGroup(let heading, let name, let plans):
             title(heading)
             processes(plans.flatMap { p in

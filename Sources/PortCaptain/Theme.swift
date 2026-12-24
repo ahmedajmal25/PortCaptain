@@ -30,13 +30,19 @@ extension Tool {
         case .vscode: return .accent
         case .cursor: return Tone(light: 0x0E7490, dark: 0x62D3F2)
         case .terminal: return .good
+        case .codex, .opencode: return .neutral
+        case .gemini, .jetbrains: return Tone(light: 0x6D28D9, dark: 0xB79CFF)
+        case .copilot, .zed, .portcaptain: return .accent
+        case .windsurf, .aider: return Tone(light: 0x0E7490, dark: 0x62D3F2)
         }
     }
     var icon: String {
         switch self {
         case .claude: return "sparkle"
         case .grok: return "bolt.fill"
-        case .vscode, .cursor: return "chevron.left.forwardslash.chevron.right"
+        case .codex, .gemini, .copilot, .opencode, .aider: return "sparkle"
+        case .portcaptain: return "powerplug.fill"
+        case .vscode, .cursor, .windsurf, .zed, .jetbrains: return "chevron.left.forwardslash.chevron.right"
         case .terminal: return "terminal.fill"
         }
     }

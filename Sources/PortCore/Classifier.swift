@@ -17,7 +17,7 @@ enum Classifier {
         let base = p.name
         if (port == 5000 || port == 7000), base == "ControlCenter" || base == "AirPlay Receiver" { return (.airplay, "AirPlay Receiver") }
         if let tool = SessionClassifier.tool(path: p.path, args: p.args) {
-            return (.session, tool == .claude || tool == .grok ? "\(tool.rawValue) session" : "\(tool.rawValue) app")
+            return (.session, tool.isAgent ? "\(tool.rawValue) session" : "\(tool.rawValue) app")
         }
         if base.hasPrefix("com.docker.") || p.path.contains("/Docker.app/") || p.path.contains("/OrbStack.app/")
             || ["vpnkit", "limactl", "colima", "OrbStack Helper"].contains(base) { return (.docker, "Docker") }

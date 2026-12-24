@@ -26,7 +26,7 @@ public struct ProcessSummary: Hashable, Sendable {
     public var command: String { args.isEmpty ? path : args.joined(separator: " ") }
 }
 
-/// The only environment values PortPilot keeps. Everything else is dropped while parsing,
+/// The only environment values a scan keeps. Everything else is dropped while parsing,
 /// because process environments contain tokens and passwords.
 public struct EnvMarkers: Equatable, Sendable {
     public var claudeCode = false

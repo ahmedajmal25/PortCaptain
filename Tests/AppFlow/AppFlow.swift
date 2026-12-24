@@ -5,11 +5,11 @@ import PortCore
 @main @MainActor struct AppFlow {
     static func main() async throws {
         // Small files in the system temp folder; macOS cleans that folder itself.
-        let dir = NSTemporaryDirectory() + "portpilot-flow-\(UUID())"
+        let dir = NSTemporaryDirectory() + "portcaptain-flow-\(UUID())"
         var servers: [Process] = []
         func stopLeftovers() { servers.forEach { if $0.isRunning { kill($0.processIdentifier, SIGKILL) } } }
         var ports: [Int] = [], next = 48_200
-        while ports.count < 6 { let p = PortProbe.nextFree(from: next, occupied: [])!; ports.append(p); next = p + 1 }
+        while ports.count < 9 { let p = PortProbe.nextFree(from: next, occupied: [])!; ports.append(p); next = p + 1 }
         func start(_ project: String, _ port: Int, ignoreTerm: Bool = false) throws {
             let d = dir + "/" + project
             try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
@@ -40,13 +40,38 @@ import PortCore
         }
         let nodemon = try startNodemon("flow-nm", ports[4]), single = try startNodemon("flow-single", ports[5])
 
+        let hidden = UUID().uuidString
+        // Like a real project: a shell line with a setting typed in it, then npm, then the server
+        func command(_ line: String, in d: String) throws {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", line]; p.currentDirectoryURL = URL(fileURLWithPath: d)
+            p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+            p.environment = ProcessInfo.processInfo.environment.merging(["FLOW_HIDDEN": hidden]) { $1 }
+            try p.run(); servers.append(p)
+        }
+        let echo = "require('http').createServer((q,r)=>r.end([process.env.FLOW_MARK,process.env.FLOW_HIDDEN,process.argv[3],process.cwd()].join('|'))).listen(+process.argv[2],'127.0.0.1')"
+        for name in ["flow-npm", "flow-two"] {
+            try FileManager.default.createDirectory(atPath: dir + "/" + name, withIntermediateDirectories: true)
+            try #"{"name":"\#(name)","scripts":{"dev":"node s.js \#(ports[6]) 'a b'"}}"#.write(toFile: dir + "/\(name)/package.json", atomically: true, encoding: .utf8)
+            try echo.write(toFile: dir + "/\(name)/s.js", atomically: true, encoding: .utf8)
+        }
+        try command("cd ../flow-npm && FLOW_MARK='secret value' npm run dev", in: dir + "/flow-two")
+        try command("node s.js \(ports[7]) x & node s.js \(ports[8]) y & wait", in: dir + "/flow-two")
+        func body(_ port: Int) async -> String? {
+            guard let (d, _) = try? await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)")!) else { return nil }
+            return String(decoding: d, as: UTF8.self)
+        }
+
         let m = AppModel()
         var failed = false
         func check(_ name: String, _ ok: Bool) {
             print((ok ? "PASS  " : "FAIL  ") + name + (ok ? "" : "  card: \(String(describing: m.card))"))
             if !ok { failed = true }
         }
-        func finish() -> Never { stopLeftovers(); exit(failed ? 1 : 0) }
+        func finish() -> Never {
+            for p in ports[6...] { if let r = m.rows.first(where: { $0.port == p }), r.folder?.contains("/portcaptain-flow-") == true { kill(r.pid, SIGKILL) } }
+            stopLeftovers(); exit(failed ? 1 : 0)
+        }
         func until(_ seconds: Double = 8, _ done: () -> Bool) async -> Bool {
             for _ in 0..<Int(seconds * 10) { if done() { return true }; try? await Task.sleep(for: .milliseconds(100)) }
             return done()
@@ -61,6 +86,48 @@ import PortCore
         m.search = String(ports[0]); check("search by port", m.visibleRows.map(\.port) == [ports[0]])
         m.search = "flow-other"; check("search by project", m.visibleRows.map(\.port) == [ports[2]])
         m.search = ""
+
+        // Kill, then start again
+        let before = await body(ports[6])
+        check("test server has its setting", before?.hasPrefix("secret value|\(hidden)|a b|") == true)
+        m.askStop(row(ports[6])!)
+        _ = await until { m.card != nil }
+        guard case .confirm(let np)? = m.card else { check("Kill asks first (npm)", false); finish() }
+        check("the environment never shows up in printed values", np.launch != nil && ![String(describing: np), String(reflecting: np)].contains { $0.contains(hidden) })
+        m.stop(np, .term)
+        let gone = await until { m.recentlyStopped.map(\.listener.port) == [ports[6]] }
+        check("a killed server appears in Recently stopped", gone && PortProbe.test(ports[6]) == .free)
+        guard gone else { finish() }
+        m.startAgain(m.recentlyStopped)
+        let again = await until(20) { if case .success(let s) = m.card { return s.hasPrefix("Running again") }; return false }
+        let after = await body(ports[6])
+        check("Start again restores command, folder and setting", again && after == before && m.recentlyStopped.isEmpty)
+        let first = row(ports[6])
+        check("it keeps running without this app", first.map { getsid($0.pid) != getsid(0) && getsid($0.pid) > 0 } == true)
+
+        m.card = nil; if let first { m.askRestart(first) }
+        _ = await until { m.card != nil }
+        guard case .confirmRestart(let rp)? = m.card else { check("Restart asks first", false); finish() }
+        check("Restart asks first", row(ports[6])?.pid == first?.pid)
+        m.restart(rp)
+        let restarted = await until(20) { if case .success(let s) = m.card { return s.hasPrefix("Running again") }; return false }
+        let third = await body(ports[6])
+        check("Restart replaces the process, same server", restarted && third == before && row(ports[6])?.pid != first?.pid)
+
+        // Two servers under one parent: starting one again must not start a second copy of the other.
+        let sibling = row(ports[8])?.process.identity
+        m.card = nil; m.askRestart(row(ports[7])!)
+        _ = await until { m.card != nil }
+        if case .confirmRestart(let tp)? = m.card { m.restart(tp) }
+        let two = await until(20) { if case .success(let s) = m.card { return s.hasPrefix("Running again") }; return false }
+        check("Restart leaves the neighbour alone", two && sibling != nil && row(ports[8])?.process.identity == sibling && m.rows.filter { $0.port == ports[8] }.count == 1)
+
+        // A port taken by someone else is left alone.
+        m.startAgain([Stopped(listener: rp.listener, launch: rp.launch!)])
+        let refused = await until(10) { if case .problem(let s) = m.card { return s.contains("used by something else") }; return false }
+        let still = await body(ports[6])
+        check("Start again refuses a port in use", refused && still == before)
+        m.card = nil
 
         m.askStop(m.groups.first { $0.listeners.contains { $0.port == ports[0] } }!)
         _ = await until { m.card != nil }
@@ -94,10 +161,11 @@ import PortCore
         let both = await until(12) { if case .success(let s) = m.card { return s.contains("and nodemon") }; return false }
         try? await Task.sleep(for: .seconds(1))
         check("one Kill stops the server and nodemon", both && !single.isRunning && PortProbe.test(ports[5]) == .free)
+        check("Start again would run nodemon, not just the server", m.recentlyStopped.first { $0.listener.port == ports[5] }?.launch.command.contains("/nodemon") == true)
         check("the other nodemon still runs", nodemon.isRunning)
 
         // Kill all, limited to the servers started here: the user's own servers must never be part of a test.
-        let mine = m.devServers.filter { ports.contains($0.port) }
+        let mine = m.devServers.filter { ports[..<6].contains($0.port) }
         m.card = nil; m.askKillAll(mine)
         _ = await until { m.card != nil }
         guard case .confirmGroup(_, let allName, let allPlans)? = m.card, Set(allPlans.map(\.listener.port)) == [ports[2], ports[4]] else { check("Kill all lists its servers", false); finish() }

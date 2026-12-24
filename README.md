@@ -1,10 +1,17 @@
-# PortPilot
+# PortCaptain
 
-Shows what runs on each port of this Mac and stops only the server you pick. A menu bar app and a command, `port`, share the same code.
+**Your coding tools leave servers running. See who started each one, and stop only the right one.**
+
+A native macOS menu bar app and a command, `port`. For every dev server it shows the project, folder, branch, uptime, memory and the tool that started it, such as an AI coding agent, Cursor, VS Code, Windsurf, Zed, JetBrains or a terminal.
+
+- **Careful:** right before a stop it checks that the process is still the one you saw. It never stops macOS, Docker itself, your editor, your terminal or a running agent session.
+- **Undo:** start a stopped server again with the same command, folder and settings.
+- **Handles nodemon:** stops the watcher too, so the server doesn't come straight back.
+- **Private:** no account, no network requests, no third-party code.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/portpilot-dark.png">
-  <img src="docs/portpilot-light.png" width="440" alt="The PortPilot window: dev servers grouped by project, each with its port, uptime, branch, folder, the tool that started it, and memory use">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/portcaptain-dark.png">
+  <img src="docs/portcaptain-light.png" width="440" alt="The PortCaptain window: dev servers grouped by project, each with its port, uptime, branch, folder, the tool that started it, and memory use">
 </picture>
 
 ## Download and install
@@ -12,8 +19,8 @@ Shows what runs on each port of this Mac and stops only the server you pick. A m
 Needs macOS 14 or later on Apple Silicon and the Command Line Tools (`xcode-select --install`). Xcode is not needed.
 
 ```bash
-git clone https://github.com/ahmedajmal25/PortPilot.git
-cd PortPilot
+git clone https://github.com/ahmedajmal25/PortCaptain.git
+cd PortCaptain
 make install
 ```
 
@@ -23,15 +30,18 @@ To update, run `git pull` and `make install` in the same folder.
 
 Launch at login: gear menu in the app.
 
-To remove PortPilot, turn off "Launch at login", quit the app, and move these to the Trash: `/Applications/PortPilot.app`, `~/.local/bin/port` and `~/Library/Application Support/PortPilot`.
+To remove PortCaptain, turn off "Launch at login", quit the app, and move these to the Trash: `/Applications/PortCaptain.app`, `~/.local/bin/port`, `~/Library/Application Support/PortCaptain` and `~/Library/Logs/PortCaptain`.
 
 ## App
 
 - The stop button on a row stops that server. "Stop project" stops all servers of a project.
+- "Recently stopped" lists what you stopped here, with a button to start it again. "Restart" in an opened row does both.
 - "Kill all" stops every dev server. It lists them first and asks. Databases and Docker containers keep running.
 - If a watcher such as nodemon would start a server again, the app offers to stop it too.
 - The arrow on a row shows the process, PID, start time, full command and folder.
 - "Find and copy" copies the next free port.
+- Right-click a row for more, such as copying its address.
+- The gear menu can turn on a shortcut, ⌥⌘P, that opens the list from anywhere.
 
 ## Command
 
@@ -59,7 +69,8 @@ To remove PortPilot, turn off "Launch at login", quit the app, and move these to
 ## Good to know
 
 - **Started by** comes from the parent processes, or from markers the tool leaves in the server's environment (such as `TERM_PROGRAM` with the app's bundle ID). Without clear evidence it says Unknown. No marker is known for Grok, so Grok servers are recognised only while Grok is still a parent process.
-- Origins are saved in `~/Library/Application Support/PortPilot/origins.json` with PID and start time, never with other environment values. The app must be running to catch a server before its session closes.
+- Origins are saved in `~/Library/Application Support/PortCaptain/origins.json` with PID and start time, never with other environment values. The app must be running to catch a server before its session closes.
+- Starting a server again repeats the original command with its environment. Both are kept in memory only and forgotten when the app quits. Its output goes to `~/Library/Logs/PortCaptain`. If the command isn't fully visible, for example because one command runs several servers, the app restarts only the part it is sure about, or says that it can't.
 - "Stop project" covers the project's servers, not databases. In a monorepo it covers all packages of the repo.
 - Ports below 1024 can't be tested without admin rights.
 - The app is signed for this Mac only. After a rebuild macOS may ask again for access to folders such as Documents.
@@ -67,7 +78,7 @@ To remove PortPilot, turn off "Launch at login", quit the app, and move these to
 
 ## Development
 
-`Sources/PortCore` is the shared module, `Sources/port` the command, `Sources/PortPilot` the app.
+`Sources/PortCore` is the shared module, `Sources/port` the command, `Sources/PortCaptain` the app.
 
 - `make test`: unit tests
 - `make live-test` and `make app-test`: stop throwaway servers they start themselves in temp folders

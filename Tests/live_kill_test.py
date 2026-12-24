@@ -4,7 +4,7 @@ import json, os, pty, re, select, shutil, signal, socket, subprocess, sys, tempf
 from concurrent.futures import ThreadPoolExecutor
 
 PORT = os.path.abspath(sys.argv[1])
-TMP = os.path.realpath(tempfile.mkdtemp(prefix="portpilot-live-"))
+TMP = os.path.realpath(tempfile.mkdtemp(prefix="portcaptain-live-"))
 started, failures = [], []
 C = r'''
 #include <arpa/inet.h>

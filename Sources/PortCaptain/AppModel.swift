@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import PortCore
 import ServiceManagement
 import SwiftUI
@@ -7,12 +8,21 @@ import SwiftUI
 enum Card {
     case confirm(StopPlan)
     case confirmDatabase(StopPlan)
+    case confirmRestart(StopPlan)
     case confirmGroup(title: String, name: String, plans: [StopPlan])
     case working(String)
     case force([StopPlan])
     case watcher(message: String, Watcher, port: Int)
     case success(String)
     case problem(String)
+}
+
+/// A server that was stopped here and can be started again. Forgotten when the app quits.
+struct Stopped: Identifiable {
+    let listener: Listener
+    let launch: Launch
+    let at = Date()
+    var id: String { listener.id }
 }
 
 enum PortAnswer: Equatable { case free(Int), message(String) }
@@ -32,19 +42,25 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
     @Published var expanded: Set<String> = []
     @Published var freeStart = "3000"
     @Published var toast: (text: String, ok: Bool)?
+    @Published var stopped: [Stopped] = []
+    @Published private(set) var hotKeyOn = false
     @Published private(set) var loginStatus = SMAppService.Status.notRegistered
 
     private let scanner = PortScanner()
     private let stopper: Stopper
-    private let scanQueue = DispatchQueue(label: "portpilot.scan", qos: .utility)
-    private let workQueue = DispatchQueue(label: "portpilot.work", qos: .userInitiated, attributes: .concurrent)
-    private var visible = false
+    private let scanQueue = DispatchQueue(label: "portcaptain.scan", qos: .utility)
+    private let workQueue = DispatchQueue(label: "portcaptain.work", qos: .userInitiated, attributes: .concurrent)
+    /// Where the content is on screen right now: under the icon, or in the shortcut's window
+    private var places: Set<String> = []
+    private var visible: Bool { !places.isEmpty }
+    private lazy var shortcutWindow = ShortcutWindow(model: self)
     private var loop: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
 
     init() {
         stopper = Stopper(scanner: scanner)
         loginStatus = SMAppService.mainApp.status
+        if UserDefaults.standard.bool(forKey: "hotKey") { setHotKey(true) }
         restartLoop()
     }
 
@@ -56,9 +72,10 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
 
     // MARK: scanning
 
-    func setVisible(_ v: Bool) {
-        guard v != visible else { return }
-        visible = v
+    func setVisible(_ v: Bool, place: String = "menu") {
+        let before = visible
+        if v { places.insert(place) } else { places.remove(place) }
+        guard visible != before else { return }
         if v { loginStatus = SMAppService.mainApp.status }
         restartLoop()
     }
@@ -134,6 +151,15 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
 
     var groups: [ListenerGroup] { ListenerGroup.make(visibleRows) }
 
+    /// Hidden while something uses the port again.
+    var recentlyStopped: [Stopped] {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        return stopped.filter { s in
+            !rows.contains { $0.port == s.listener.port }
+                && (q.isEmpty || String(s.listener.port).hasPrefix(q) || s.listener.title.localizedCaseInsensitiveContains(q))
+        }
+    }
+
     private func checkSearchedPort() {
         guard let port = searchedPort, !rows.contains(where: { $0.port == port }) else { answer = nil; return }
         Task {
@@ -159,11 +185,12 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
         toastTask?.cancel()
         toastTask = Task { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { toast = nil } }
     }
-    func openBrowser(_ l: Listener) {
+    func address(_ l: Listener) -> String {
         let local = l.addresses.contains { ["0.0.0.0", "::", "::1"].contains($0) || $0.hasPrefix("127.") }
         let host = local ? "localhost" : l.addresses.first.map { $0.contains(":") ? "[\($0)]" : $0 } ?? "localhost"
-        if let u = URL(string: "http://\(host):\(l.port)") { NSWorkspace.shared.open(u) }
+        return "http://\(host):\(l.port)"
     }
+    func openBrowser(_ l: Listener) { if let u = URL(string: address(l)) { NSWorkspace.shared.open(u) } }
     func openFolder(_ l: Listener) {
         guard let f = l.project?.folder ?? l.folder, FileManager.default.fileExists(atPath: f) else { card = .problem("The folder no longer exists."); return }
         NSWorkspace.shared.open(URL(fileURLWithPath: f, isDirectory: true))
@@ -179,12 +206,18 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
             }
         }
     }
+    func setHotKey(_ on: Bool) {
+        HotKey.pressed = { [weak self] in self?.shortcutWindow.toggle() }
+        hotKeyOn = HotKey.set(on)
+        UserDefaults.standard.set(hotKeyOn, forKey: "hotKey")
+        if on, !hotKeyOn { card = .problem("Another app already uses \(HotKey.label).") }
+    }
     func setLaunchAtLogin(_ on: Bool) {
         do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
         catch { card = .problem("Launch at login could not be changed: \(error.localizedDescription)") }
         loginStatus = SMAppService.mainApp.status
         if loginStatus == .requiresApproval {
-            card = .problem("macOS needs your approval: System Settings > General > Login Items, then turn on PortPilot.")
+            card = .problem("macOS needs your approval: System Settings > General > Login Items, then turn on PortCaptain.")
         }
     }
 
@@ -195,7 +228,7 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
     func askStop(_ l: Listener) {
         let s = stopper
         Task {
-            switch await background(workQueue, { try s.plan(l) }) {
+            switch await background(workQueue, { try s.plan(l, restartable: true) }) {
             case .success(let p): includeWatchers = true; card = .confirm(p)
             case .failure(let e): card = .problem(e.localizedDescription)
             }
@@ -220,7 +253,7 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
         var seen: Set<Int32> = []
         let targets = all.filter { seen.insert($0.pid).inserted }
         Task {
-            switch await background(workQueue, { try targets.map { try s.plan($0) } }) {
+            switch await background(workQueue, { try targets.map { try s.plan($0, restartable: true) } }) {
             case .success(let p): includeWatchers = true; card = .confirmGroup(title: title(p.count), name: name, plans: p)
             case .failure(let e): card = .problem(e.localizedDescription)
             }
@@ -248,9 +281,10 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
             case .success(.stillRunning):
                 card = method == .force ? .problem("\(l.title) could not be killed. Port \(l.port) is still in use.") : .force([plan])
             case .success(.othersRemain(let o)): card = .problem("Stopped \(l.title), but port \(l.port) is still used by \(describe(o)).")
-            case .success(.portFreeProcessAlive): card = .success("Port \(l.port) is free. PID \(l.pid) is still finishing its work.")
+            case .success(.portFreeProcessAlive): remember(plan); card = .success("Port \(l.port) is free. PID \(l.pid) is still finishing its work.")
             case .success(.retaken(let t)): show(t, port: l.port)
             case .success(.stopped(let idle)):
+                remember(plan)
                 if method == .withWatcher, let w = plan.watcher {
                     card = .success("Stopped \(l.title) and \(w.name). Port \(l.port) is free.")
                 } else if let w = idle, plan.watcher != nil {
@@ -282,7 +316,7 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
             for (i, r) in results {
                 let port = plans[i].listener.port
                 switch r {
-                case .success(.stopped), .success(.portFreeProcessAlive): freed.append(plans[i])
+                case .success(.stopped), .success(.portFreeProcessAlive): freed.append(plans[i]); remember(plans[i])
                 case .success(.stillRunning): stubborn.append(plans[i])
                 case .success(.othersRemain(let o)): problems.append("Port \(port) is still used by \(describe(o)).")
                 case .success(.retaken(let t)): problems.append("Port \(port) was taken again by \(describe(t.listeners)).")
@@ -330,5 +364,131 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
         }
     }
 
+    // MARK: starting again
+
+    private func remember(_ p: StopPlan) {
+        // With its watcher still running, the server is not really stopped.
+        guard let launch = p.launch, p.watcher.map({ ProcessReader.isAlive($0.process.identity) }) != true else { return }
+        stopped.removeAll { $0.listener.port == p.listener.port }
+        stopped.insert(Stopped(listener: p.listener, launch: launch), at: 0)
+        stopped = Array(stopped.prefix(20))
+    }
+
+    func askRestart(_ l: Listener) {
+        let s = stopper
+        Task {
+            switch await background(workQueue, { try s.plan(l, restartable: true) }) {
+            case .success(let p) where p.launch == nil:
+                card = .problem("\(l.title) can't be restarted from here, because its original command isn't fully visible or also runs other things. Nothing was stopped.")
+            case .success(let p): card = .confirmRestart(p)
+            case .failure(let e): card = .problem(e.localizedDescription)
+            }
+        }
+    }
+
+    func restart(_ plan: StopPlan) {
+        guard let launch = plan.launch else { return }
+        let l = plan.listener, s = stopper
+        card = .working("Restarting \(l.title)…")
+        Task {
+            switch await background(workQueue, { try s.stopWithWatcher(plan) }) {
+            case .success(.stopped), .success(.portFreeProcessAlive): remember(plan); await start([Stopped(listener: l, launch: launch)])
+            case .success: await refresh(); card = .problem("\(l.title) did not stop cleanly, so it was not started again. Use Kill to end it first.")
+            case .failure(let e): await refresh(); card = .problem(e.localizedDescription)
+            }
+        }
+    }
+
+    func startAgain(_ list: [Stopped]) {
+        card = .working(list.count == 1 ? "Starting \(list[0].listener.title)…" : "Starting \(list.count) servers…")
+        Task { await start(list) }
+    }
+
+    private func start(_ list: [Stopped]) async {
+        let sc = scanner, q = workQueue
+        let results = await withTaskGroup(of: (Int, Result<Launch.Outcome, Error>).self) { g in
+            for (i, s) in list.enumerated() { g.addTask { (i, await self.background(q) { try s.launch.start(scanner: sc) }) } }
+            var out: [(Int, Result<Launch.Outcome, Error>)] = []
+            for await r in g { out.append(r) }
+            return out.sorted { $0.0 < $1.0 }
+        }
+        await refresh()
+        var running: [String] = [], problems: [String] = []
+        for (i, r) in results {
+            let l = list[i].listener
+            switch r {
+            case .success(.running): running.append("\(l.title) on port \(l.port)"); stopped.removeAll { $0.listener.port == l.port }
+            case .success(.waiting): problems.append("\(l.title) was started, but port \(l.port) isn't open yet. It may still be building.")
+            case .success(.ended(let out)): problems.append("\(l.title) ended right after the start." + (out.isEmpty ? "" : "\n" + out))
+            case .failure(let e): problems.append("\(l.title): \(e.localizedDescription)")
+            }
+        }
+        card = problems.isEmpty ? .success("Running again: " + running.joined(separator: ", ")) : .problem(problems.joined(separator: "\n"))
+    }
+
     private func describe(_ l: [Listener]) -> String { l.map { "\($0.title) (\($0.process.name), PID \($0.pid))" }.joined(separator: " and ") }
+}
+
+/// The keyboard shortcut that opens the window from anywhere. Needs no Accessibility permission.
+@MainActor enum HotKey {
+    static let label = "⌥⌘P"
+    static var pressed: (() -> Void)?
+    private static var key: EventHotKeyRef?
+    private static var handler: EventHandlerRef?
+
+    /// Returns whether the shortcut is on afterwards.
+    static func set(_ on: Bool) -> Bool {
+        if let key { UnregisterEventHotKey(key); self.key = nil }
+        guard on else { return false }
+        if handler == nil {
+            var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+            InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { HotKey.pressed?() } }
+                return noErr
+            }, 1, &type, nil, &handler)
+        }
+        return RegisterEventHotKey(UInt32(kVK_ANSI_P), UInt32(cmdKey | optionKey), EventHotKeyID(signature: 0x50434150, id: 1),
+                                   GetApplicationEventTarget(), 0, &key) == noErr
+    }
+}
+
+/// The same content as under the menu bar icon, for the shortcut. macOS offers no way to open that window from code.
+@MainActor final class ShortcutWindow: NSPanel, NSWindowDelegate {
+    init(model: AppModel) {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 440, height: 300), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        title = "PortCaptain"
+        level = .floating; collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        isReleasedWhenClosed = false; isOpaque = false; backgroundColor = .clear; hasShadow = true
+        let content = ContentView(model: model, place: "shortcut")
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.15)))
+            .fixedSize()
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] h in
+                // Not during the layout that reported the size: resizing right there can crash AppKit.
+                DispatchQueue.main.async { self?.fit(h) }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+        let host = NSHostingView(rootView: content)
+        host.sizingOptions = []
+        contentView = host
+        delegate = self
+    }
+    override var canBecomeKey: Bool { true }
+
+    /// Grows and shrinks downwards, the top stays where it is.
+    private func fit(_ height: CGFloat) {
+        guard height > 0, height != frame.height else { return }
+        setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height), display: true)
+        invalidateShadow()
+    }
+
+    func toggle() {
+        if isVisible { orderOut(nil); return }
+        let mouse = NSEvent.mouseLocation
+        guard let area = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main)?.visibleFrame else { return }
+        setFrameTopLeftPoint(NSPoint(x: area.midX - frame.width / 2, y: area.maxY - 60))
+        makeKeyAndOrderFront(nil)
+    }
+    override func cancelOperation(_ sender: Any?) { orderOut(nil) }
+    func windowDidResignKey(_ notification: Notification) { orderOut(nil) }
 }

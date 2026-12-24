@@ -2,6 +2,12 @@ import Foundation
 
 public enum Tool: String, Codable, Sendable {
     case claude = "Claude", grok = "Grok", vscode = "VS Code", cursor = "Cursor", terminal = "Terminal"
+    case codex = "Codex", gemini = "Gemini", copilot = "Copilot", opencode = "OpenCode", aider = "Aider"
+    case windsurf = "Windsurf", zed = "Zed", jetbrains = "JetBrains"
+    /// Started again from this app
+    case portcaptain = "PortCaptain"
+
+    var isAgent: Bool { [.claude, .grok, .codex, .gemini, .copilot, .opencode, .aider].contains(self) }
 }
 
 public struct Origin: Hashable, Codable, Sendable {
@@ -19,7 +25,14 @@ public enum SessionClassifier {
     static let terminals = ["/Terminal.app/", "/iTerm.app/", "/iTerm2.app/", "/Ghostty.app/", "/Warp.app/", "/WezTerm.app/",
                             "/kitty.app/", "/Alacritty.app/", "/Hyper.app/", "/Tabby.app/"]
 
-    /// Recognises the process of a Claude, Grok, editor or terminal session itself.
+    /// Command-line agents by the name of their program, or of the script an interpreter runs from a "bin" folder
+    static let agents: [String: Tool] = ["claude": .claude, "grok": .grok, "codex": .codex, "gemini": .gemini, "copilot": .copilot,
+                                         "opencode": .opencode, "aider": .aider]
+    static let packages: [(String, Tool)] = [("/@openai/codex/", .codex), ("/@google/gemini-cli/", .gemini), ("/@github/copilot/", .copilot), ("/opencode-ai/", .opencode)]
+    /// Only the app's own program counts: these apps also contain a Java runtime that may run the user's servers.
+    static let jetbrains = ["/IntelliJ IDEA", "/WebStorm", "/PyCharm", "/PhpStorm", "/GoLand", "/RubyMine", "/Rider", "/CLion", "/RustRover"]
+
+    /// Recognises the process of an agent, editor or terminal session itself.
     public static func tool(path: String, args: [String]) -> Tool? {
         let base = (path as NSString).lastPathComponent
         // For "node /path/cli.js" the script says more than the program.
@@ -31,6 +44,15 @@ public enum SessionClassifier {
         if path.contains("/Cursor.app/") || base == "cursor-agent"
             || [path, script].contains(where: { $0.contains("/cursor-agent/versions/") }) { return .cursor }
         if path.contains("/Visual Studio Code.app/") || path.contains("/Visual Studio Code - Insiders.app/") { return .vscode }
+        if path.contains("/PortCaptain.app/Contents/MacOS/") { return .portcaptain }
+        if let t = agents[base] { return t }
+        if Classifier.isRuntime(path) {
+            if let p = packages.first(where: { script.contains($0.0) }) { return p.1 }
+            if script.hasSuffix("/bin/" + (script as NSString).lastPathComponent), let t = agents[(script as NSString).lastPathComponent] { return t }
+        }
+        if path.contains("/Windsurf.app/") { return .windsurf }
+        if path.contains("/Zed.app/") || path.contains("/Zed Preview.app/") { return .zed }
+        if path.contains(".app/Contents/MacOS/"), jetbrains.contains(where: path.contains) { return .jetbrains }
         if terminals.contains(where: path.contains) || base == "tmux" || base == "screen" { return .terminal }
         return nil
     }
@@ -56,7 +78,8 @@ enum OriginDetector {
                        lookup: (Int32) -> ProcessSummary?) -> DetectedOrigin? {
         for a in ancestors {
             if let t = SessionClassifier.tool(path: a.path, args: a.args) {
-                return DetectedOrigin(tool: t, session: a.identity, fromParent: true)
+                // Servers started from this app are meant to outlive it, so there is no session to close.
+                return DetectedOrigin(tool: t, session: t == .portcaptain ? nil : a.identity, fromParent: true)
             }
         }
         if markers.claudeCode {
@@ -94,7 +117,7 @@ public struct OriginRecord: Codable, Equatable, Sendable {
 public final class OriginStore {
     let file: URL
     public static var defaultFile: URL {
-        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support/PortPilot/origins.json")
+        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support/PortCaptain/origins.json")
     }
     public init(file: URL = OriginStore.defaultFile) { self.file = file }
 

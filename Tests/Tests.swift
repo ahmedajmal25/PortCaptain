@@ -108,6 +108,38 @@ final class TempDir {
         #expect(tool("/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal") == .terminal)
         #expect(tool("/opt/homebrew/bin/node", ["node", "/Users/me/claude-demo/server.js"]) == nil)
     }
+    @Test func recognisesMoreTools() {
+        func tool(_ p: String, _ a: [String] = []) -> Tool? { SessionClassifier.tool(path: p, args: a) }
+        #expect(tool("/opt/homebrew/Cellar/node/26/bin/node", ["node", "/opt/homebrew/bin/gemini"]) == .gemini)
+        #expect(tool("/opt/homebrew/bin/node", ["node", "/x/node_modules/@openai/codex/bin/codex.js"]) == .codex)
+        #expect(tool("/opt/homebrew/bin/codex", ["codex"]) == .codex)
+        #expect(tool("/opt/homebrew/bin/python3.12", ["python", "/Users/me/.local/bin/aider"]) == .aider)
+        #expect(tool("/Applications/Windsurf.app/Contents/MacOS/Electron") == .windsurf)
+        #expect(tool("/Applications/WebStorm.app/Contents/MacOS/webstorm") == .jetbrains)
+        #expect(tool("/Applications/PortCaptain.app/Contents/MacOS/PortCaptain") == .portcaptain)
+        // The user's own servers must never be taken for a tool.
+        #expect(tool("/Applications/IntelliJ IDEA.app/Contents/jbr/Contents/Home/bin/java", ["java", "-jar", "app.jar"]) == nil)
+        #expect(tool("/opt/homebrew/bin/node", ["node", "/Users/me/gemini/server.js"]) == nil)
+        #expect(tool("/opt/homebrew/bin/node", ["node", "/Users/me/app/node_modules/.bin/copilot"]) == nil)
+    }
+    @Test func startedFromThisAppHasNoSessionToClose() {
+        let app = proc(30, "/Applications/PortCaptain.app/Contents/MacOS/PortCaptain")
+        #expect(detect([zsh, app]) == DetectedOrigin(tool: .portcaptain, session: nil, fromParent: true))
+        #expect(Stopper.refusal(app) != nil)
+    }
+    @Test func onlyUnchangedCommandsAreRepeated() {
+        func ok(_ a: [String], _ path: String = "/opt/homebrew/bin/node") -> Bool { Launch.isRepeatable(a, path: path) }
+        #expect(ok(["node", "server.js"]) && ok(["/bin/sh", "-c", "cd x && npm run dev"], "/bin/sh") && ok(["./my-server"], "/x/my-server"))
+        #expect(ok(["/Users/me/My App/venv/bin/python", "app.py"], "/x/python3"))
+        #expect(!ok(["npm run dev", "", "", ""]) && !ok(["npm run dev"]) && !ok(["next-server (v16.5.3)", ""]) && !ok(["vite"]) && !ok([]))
+        #expect(!ok(["/bin/zsh", "-c", "source /Users/me/.claude/shell-snapshots/a.sh && npm run dev"], "/bin/zsh"))
+    }
+    @Test func rawArgumentsKeepEmptyOnes() throws {
+        let b: [UInt8] = [3, 0, 0, 0] + Array("/bin/node\0\0\0node\0\0a b\0A=1\0B=x y\0\0ptr_munge=\0".utf8)
+        let r = try #require(ProcessReader.parseRawArguments(b))
+        #expect(r.args == ["node", "", "a b"] && r.environment == ["A=1", "B=x y"])
+        #expect(ProcessReader.parseRawArguments([9, 0, 0, 0, 65]) == nil && ProcessReader.parseRawArguments([1]) == nil)
+    }
     @Test func markersNeedClearEvidence() {
         #expect(detect([zsh]) == nil)
         #expect(detect([], .init(termProgram: "vscode")) == nil) // VS Code or Cursor? Unknown.

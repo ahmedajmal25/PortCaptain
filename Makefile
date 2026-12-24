@@ -4,9 +4,9 @@ CLT      := /Library/Developer/CommandLineTools
 SDK      ?= $(firstword $(wildcard $(CLT)/SDKs/MacOSX26.5.sdk $(CLT)/SDKs/MacOSX26.sdk) $(shell xcrun --show-sdk-path))
 SWIFTC   := swiftc -swift-version 5 -sdk $(SDK) -target arm64-apple-macos14.0 -parse-as-library
 CORE     := $(wildcard Sources/PortCore/*.swift)
-APP_SRC  := $(wildcard Sources/PortPilot/*.swift)
+APP_SRC  := $(wildcard Sources/PortCaptain/*.swift)
 TEST_SRC := $(wildcard Tests/*.swift)
-APP      := build/PortPilot.app
+APP      := build/PortCaptain.app
 BIN_DIR  ?= $(HOME)/.local/bin
 APP_DIR  ?= /Applications
 FW       := $(CLT)/Library/Developer/Frameworks
@@ -25,7 +25,7 @@ build/port: build/libPortCore.a $(wildcard Sources/port/*.swift)
 
 $(APP): build/libPortCore.a $(APP_SRC) Resources/Info.plist
 	@mkdir -p $(APP)/Contents/MacOS
-	@$(SWIFTC) -O -module-name PortPilot -I build -L build -lPortCore $(APP_SRC) -o $(APP)/Contents/MacOS/PortPilot
+	@$(SWIFTC) -O -module-name PortCaptain -I build -L build -lPortCore $(APP_SRC) -o $(APP)/Contents/MacOS/PortCaptain
 	cp Resources/Info.plist $(APP)/Contents/Info.plist
 	@codesign --force --sign - $(APP)
 
@@ -43,7 +43,7 @@ live-test: build/port
 
 # Pictures of the app's views with sample data, in build/snapshots
 build/snapshot: build/libPortCore.a $(APP_SRC) Tests/Snapshot/Snapshot.swift
-	@$(SWIFTC) -module-name PortPilotSnapshot -I build -L build -lPortCore $(filter-out %/App.swift,$(APP_SRC)) Tests/Snapshot/Snapshot.swift -o $@
+	@$(SWIFTC) -module-name PortCaptainSnapshot -I build -L build -lPortCore $(filter-out %/App.swift,$(APP_SRC)) Tests/Snapshot/Snapshot.swift -o $@
 
 snapshots: build/snapshot
 	@mkdir -p build/snapshots
@@ -51,7 +51,7 @@ snapshots: build/snapshot
 
 # Drives the app's real stop logic against throwaway servers.
 build/apptest: build/libPortCore.a $(APP_SRC) Tests/AppFlow/AppFlow.swift
-	@$(SWIFTC) -module-name PortPilotFlow -I build -L build -lPortCore $(filter-out %/App.swift,$(APP_SRC)) Tests/AppFlow/AppFlow.swift -o $@
+	@$(SWIFTC) -module-name PortCaptainFlow -I build -L build -lPortCore $(filter-out %/App.swift,$(APP_SRC)) Tests/AppFlow/AppFlow.swift -o $@
 
 app-test: build/apptest
 	./build/apptest
@@ -60,9 +60,9 @@ app-test: build/apptest
 install: all
 	@other=$$(command -v port || true); \
 	if [ -n "$$other" ] && [ "$$other" != "$(BIN_DIR)/port" ]; then echo "Another port command exists at $$other. Nothing was installed."; exit 1; fi
-	@if [ -e "$(BIN_DIR)/port" ] && ! grep -q PortPilot "$(BIN_DIR)/port"; then echo "$(BIN_DIR)/port is a different program. Nothing was installed."; exit 1; fi
+	@if [ -e "$(BIN_DIR)/port" ] && ! grep -qE "PortCaptain|PortPilot" "$(BIN_DIR)/port"; then echo "$(BIN_DIR)/port is a different program. Nothing was installed."; exit 1; fi
 	@mkdir -p "$(BIN_DIR)"
-	@pkill -x PortPilot && sleep 1 || true
-	ditto $(APP) "$(APP_DIR)/PortPilot.app"
+	@pkill -x PortCaptain && sleep 1 || true
+	ditto $(APP) "$(APP_DIR)/PortCaptain.app"
 	install -m 755 build/port "$(BIN_DIR)/port"
-	open "$(APP_DIR)/PortPilot.app"
+	open "$(APP_DIR)/PortCaptain.app"
