@@ -2,15 +2,19 @@
 
 Shows what runs on each port of this Mac and stops only the server you pick. A menu bar app and a command, `port`, share the same code.
 
-## Build and install
+## Download and install
 
 Needs macOS 14 or later on Apple Silicon and the Command Line Tools (`xcode-select --install`). Xcode is not needed.
 
 ```bash
+git clone https://github.com/ahmedajmal25/PortPilot.git
+cd PortPilot
 make install
 ```
 
-This puts the app in `/Applications` and `port` in `~/.local/bin`, then opens the app. It stops if a different `port` command exists. `make` only builds.
+This puts the app in `/Applications` and `port` in `~/.local/bin`, then opens the app. It stops if a different `port` command exists. `make` only builds. If your shell does not find `port`, add `~/.local/bin` to your `PATH`.
+
+To update, run `git pull` and `make install` in the same folder.
 
 Launch at login: gear menu in the app.
 
@@ -57,3 +61,7 @@ To remove PortPilot, turn off "Launch at login", quit the app, and move these to
 - `make snapshots`: pictures of the app in `build/snapshots`
 
 The Makefile calls `swiftc` directly and prefers the macOS 26 SDK, because the macOS 27 SDK needs a SwiftUI plugin that ships only with Xcode. Set another one with `make SDK=/path/to.sdk`.
+
+## License
+
+[MIT](LICENSE)
