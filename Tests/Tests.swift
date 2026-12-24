@@ -353,3 +353,28 @@ final class Signals: @unchecked Sendable { var sent: [Int32] = [] }
         #expect(files.count == 1 && files[0].contains("unreadable"))
     }
 }
+
+@Suite struct EnvFileTests {
+    @Test func listsNamesWithoutReading() {
+        let t = TempDir()
+        for f in [".env", ".env.local", ".env.example", ".env.staging", ".envrc", "env", ".env.development", ".env.sample.local"] { t.file("shop/web/\(f)", "SECRET=x") }
+        t.dir("shop/web/.env.folder"); t.file("shop/.env", "ROOT=1")
+        // Nobody can read these any more, and they are still listed: the contents are never needed.
+        for f in [".env", ".env.local"] { chmod(t.path + "/shop/web/" + f, 0) }
+        let all = EnvFile.list(t.path + "/shop/web", root: t.path + "/shop")
+        #expect(all.map(\.name) == [".env.local", ".env.development", ".env", ".env.example", ".env.sample.local", ".env.staging", ".env"])
+        #expect(all.filter(\.isExample).map(\.name) == [".env.example", ".env.sample.local"])
+        #expect(all.last?.path == t.path + "/shop/.env")
+        #expect(EnvFile.list(t.path + "/shop", root: t.path + "/shop").count == 1 && EnvFile.list(t.path + "/none").isEmpty)
+    }
+    @Test func noticesChangesAfterTheStart() {
+        let t = TempDir(); t.file("p/.env"); t.file("p/.env.staging"); t.file("p/.env.example")
+        func l(_ ago: Double, _ args: [String] = ["node", "server.js"], _ kind: Kind = .dev) -> Listener {
+            Listener(port: 1, process: proc(5, "/x/node", args, start: Int64(Date().timeIntervalSince1970 - ago)), addresses: [], kind: kind, folder: t.path + "/p", origin: .unknown, workers: [], conflict: false)
+        }
+        #expect(EnvFile.changed(since: l(60)) == [".env"])
+        #expect(EnvFile.changed(since: l(-60)).isEmpty && EnvFile.changed(since: l(60, ["node"], .database)).isEmpty)
+        for args in [["next-server (v15.1.0)"], ["node", "/p/node_modules/.bin/next", "dev"], ["node", "/p/node_modules/vite/bin/vite.js"]] { #expect(EnvFile.changed(since: l(60, args)).isEmpty) }
+        #expect(EnvFile.changed(since: l(60, ["node", "/p/nextcloud/server.js"])) == [".env"])
+    }
+}

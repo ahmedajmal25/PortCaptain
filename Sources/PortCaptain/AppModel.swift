@@ -57,8 +57,15 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
     @Published var serverGroups: [ServerGroup] = []
     @Published var draft: GroupDraft?
     @Published var busyGroup: UUID?
+    @Published var envPanel: EnvPanel?
+    /// Env files that changed after a server started, by row
+    @Published var envChanged: [String: [String]] = [:]
+    /// Replaced in tests, so they never open a real editor
+    var openInEditor: @Sendable (_ folder: String, _ file: String) throws -> String = Editor.open
     /// Started from a group here, to find those that never opened their port
     var launched: [String: ProcessIdentity] = [:]
+    /// When a port was last given to a server started from here
+    var startedHere: [Int: Date] = [:]
     let groupStore: GroupStore?
     let defaults: UserDefaults
     /// Several services building at once need longer than one.
@@ -121,15 +128,22 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
 
     private func track() async { let s = scanner; _ = await background(scanQueue) { s.trackOrigins() } }
 
+    /// Always a scan that begins now. One that is already under way may show what was there before a stop or start.
     func refresh() async {
-        guard !scanning else { return }
+        while scanning {
+            guard !Task.isCancelled else { return }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
         scanning = true
         let s = scanner
-        let result = await background(scanQueue) { try s.scan() }
+        let result = await background(scanQueue) { () -> ([Listener], [String: [String]]) in
+            let r = try s.scan()
+            return (r, Dictionary(r.map { ($0.id, EnvFile.changed(since: $0)) }.filter { !$1.isEmpty }, uniquingKeysWith: { a, _ in a }))
+        }
         scanning = false
         loaded = true
         switch result {
-        case .success(let r): rows = r; error = nil; updated = Date()
+        case .success(let (r, changed)): rows = r; envChanged = changed; error = nil; updated = Date()
         case .failure(let e): error = e.localizedDescription
         }
         checkSearchedPort()
@@ -203,7 +217,7 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
         NSPasteboard.general.setString(s, forType: .string)
         show(toast: "Copied \(s)", ok: true)
     }
-    private func show(toast t: String, ok: Bool = false) {
+    func show(toast t: String, ok: Bool = false) {
         toast = (t, ok)
         toastTask?.cancel()
         toastTask = Task { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { toast = nil } }
@@ -358,10 +372,14 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
 
     /// Reports a port that is taken again within 5 seconds, even if the first message was closed meanwhile.
     private func watch(_ plans: [StopPlan]) async {
-        let s = stopper, q = workQueue
+        let s = stopper, q = workQueue, began = Date()
         await withTaskGroup(of: (Int, Retake?).self) { g in
             for p in plans { g.addTask { (p.listener.port, (try? await self.background(q) { try s.watchForRetake(p) }.get()) ?? nil) } }
-            for await (port, r) in g { if let r { await refresh(); show(r, port: port) } }
+            for await (port, r) in g {
+                // Started again from here in the meantime, so that is no surprise.
+                guard let r, startedHere[port].map({ $0 < began }) != false else { continue }
+                await refresh(); show(r, port: port)
+            }
         }
     }
 
@@ -446,6 +464,7 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
     }
 
     private func start(_ list: [Stopped]) async {
+        for s in list { startedHere[s.listener.port] = Date() }
         let sc = scanner, q = workQueue
         let results = await withTaskGroup(of: (Int, Result<Launch.Outcome, Error>).self) { g in
             for (i, s) in list.enumerated() { g.addTask { (i, await self.background(q) { try s.launch.start(scanner: sc) }) } }

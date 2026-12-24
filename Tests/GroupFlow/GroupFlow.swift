@@ -2,12 +2,13 @@ import AppKit
 import PortCore
 
 /// Makes, starts, switches and stops groups the way the window does: `make group-test`
+/// Another first port can be given, to run it several times at once.
 /// Every group here holds only projects made here, in a temp folder on unused ports.
 @main @MainActor struct GroupFlow {
     static func main() async throws {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).resolvingSymlinksInPath().path.replacingOccurrences(of: "/var/", with: "/private/var/").replacingOccurrences(of: "/private/private", with: "/private") + "/portcaptain-groups-\(UUID())"
         let fm = FileManager.default
-        var ports: [Int] = [], next = 48_400
+        var ports: [Int] = [], next = CommandLine.arguments.dropFirst().first.flatMap(Int.init) ?? 48_400
         while ports.count < 9 { let p = PortProbe.nextFree(from: next, occupied: [])!; ports.append(p); next = p + 1 }
         let web = ports[0], gardenApi = ports[1], kitchenApi = ports[2], photos = ports[3], demo = ports[4], outside = ports[5], silent = ports[6], wrong = ports[7], other = ports[8]
 
@@ -23,7 +24,8 @@ import PortCore
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: d + "/node_modules/.bin/nodemon")
         }
         try project("garden-web", web); try project("garden-api", gardenApi, "nodemon s.js"); try project("kitchen-web", web); try project("kitchen-api", kitchenApi)
-        try project("photos", photos); try project("demo", demo)
+        try project("photos", photos); try project("demo", demo, "node --env-file=.env s.js")
+        try "PORT=\(demo)\nMARK=old\n".write(toFile: dir + "/projects/demo/.env", atomically: true, encoding: .utf8)
         try project("silent", silent, "node -e 'setInterval(()=>{},1e3)'"); try project("wrong", wrong, "LISTEN=\(other) node s.js"); try project("broken", gardenApi, "node missing.js")
         try project("outsider", outside)
 
@@ -117,6 +119,14 @@ import PortCore
         let kitchenWeb = pid(web); m.start(group("Kitchen")); await settled()
         check("Start missing starts only that one", m.state(group("Kitchen")) == .running && pid(web) == kitchenWeb)
 
+        // Killed on its own, then started with its group right away: no warning about its own start
+        m.card = nil; m.askStop(m.rows.first { $0.port == kitchenApi }!); _ = await until { m.card != nil }
+        guard case .confirm(let quick)? = m.card else { check("Kill asks first", false); finish() }
+        m.stop(quick, .withWatcher); _ = await until { success()?.hasPrefix("Stopped") == true }
+        m.start(group("Kitchen")); await settled()
+        try? await Task.sleep(for: .seconds(6))
+        check("starting again at once is not reported as taken", success()?.hasPrefix("Kitchen is running") == true && m.state(group("Kitchen")) == .running)
+
         // Problems. The port of "outsider" is taken; "broken" ends; "silent" never opens; "wrong" opens another port.
         let made = await make("Bad", ["broken", "silent", "wrong", "demo", "garden-web"]) { d in
             d.servers.removeAll { $0.name == "garden-web" }
@@ -138,6 +148,38 @@ import PortCore
         try project("broken", gardenApi)
         m.startTimeout = 6; m.start(group("Bad")); await settled()
         check("Try again starts the repaired one and replaces the silent one", pid(gardenApi) != nil && quiet.map(ProcessReader.isAlive) == false)
+
+        // Env files. The editor is only noted down, never opened.
+        m.card = nil
+        let d = dir + "/projects/demo"
+        try "MARK=\n".write(toFile: d + "/.env.example", atomically: true, encoding: .utf8)
+        final class Opened: @unchecked Sendable { var list: [[String]] = [] }
+        let opened = Opened()
+        m.openInEditor = { opened.list.append([$0, $1]); return "a test" }
+        func own() -> [ProcessIdentity] { m.rows.filter { $0.folder?.hasPrefix(dir) == true }.map(\.process.identity) }
+        let pids = own()
+        m.showEnv(group("Kitchen")); _ = await until { m.envPanel != nil }
+        check("Env lists a group's projects and files", m.envPanel?.projects.map(\.port) == group("Kitchen").servers.map(\.port) && m.envPanel?.projects.allSatisfy { $0.real.map(\.name) == [".env"] } == true)
+        check("the list opens nothing by itself", opened.list.isEmpty)
+        if let p = m.envPanel?.projects.first { m.openEnv(p.real[0], of: p); _ = await until { !opened.list.isEmpty }; check("a click opens the project with that file", opened.list == [[p.root, p.root + "/.env"]]) }
+        m.envPanel = nil; opened.list = []
+        await m.refresh()
+        check("looking at env files starts and stops nothing", !pids.isEmpty && own() == pids)
+        m.askRestart(m.rows.first { $0.port == demo }!); _ = await until { m.card != nil }
+        guard case .confirmRestart(let r1)? = m.card else { check("Restart asks (env)", false); finish() }
+        m.restart(r1); _ = await until(20) { success() != nil }; await m.refresh()
+        let oldMark = await body(demo), row = m.rows.first { $0.port == demo }!
+        check("no hint right after a start", oldMark == "demo|old" && m.envChanged[row.id] == nil)
+        m.showEnv(row); _ = await until { !opened.list.isEmpty }
+        check("a server with one env file opens it directly", opened.list == [[d, d + "/.env"]] && m.envPanel == nil)
+        try "PORT=\(demo)\nMARK=new\n".write(toFile: d + "/.env", atomically: true, encoding: .utf8); await m.refresh()
+        let still = await body(demo)
+        check("a changed env file is pointed out, nothing restarts by itself", m.envChanged[row.id] == [".env"] && still == "demo|old")
+        m.card = nil; m.askRestart(row); _ = await until { m.card != nil }
+        guard case .confirmRestart(let r2)? = m.card else { check("Restart asks after a change", false); finish() }
+        m.restart(r2); _ = await until(20) { success() != nil }; await m.refresh()
+        let newMark = await body(demo)
+        check("Restart uses the new value and the hint is gone", newMark == "demo|new" && m.envChanged.isEmpty)
 
         // Stopping
         m.card = nil; m.askStop(group("Bad")); _ = await until { m.card != nil }

@@ -156,7 +156,7 @@ extension AppModel {
                 }
             }
             for t in c.unopened { mark(t, await stopLeftover(t) ? .ready : .failed) }
-            await rescan()
+            await refresh()
             // Nothing is started on top of servers that didn't stop.
             let unchanged = c.starts == nil ? "" : "\n\(name) was not started."
             if !problems.isEmpty { card = .problem(problems.joined(separator: "\n") + unchanged); return }
@@ -181,9 +181,10 @@ extension AppModel {
     }
 
     private func launch(_ g: ServerGroup, title: String) async {
-        await rescan()
+        await refresh()
         let missing = g.servers.filter { running($0) == nil }, sc = scanner, q = workQueue, wait = startTimeout
         card = .progress(GroupProgress(title: title, text: "", lines: g.servers.map { s in (s, missing.contains(s) ? .busy : .kept) }))
+        for s in missing { startedHere[s.port] = Date() }
         guard case .success(let environment) = await background(q, { LoginShell.environment() }) else { return }
         var failures: [GroupFailure] = []
         await withTaskGroup(of: (GroupServer, GroupFailure?).self) { tasks in
@@ -209,18 +210,12 @@ extension AppModel {
             }
             for await (s, f) in tasks { if let f { failures.append(f) }; mark(s, f == nil ? .ready : .failed) }
         }
-        await rescan()
+        await refresh()
         if failures.isEmpty {
             card = .success("\(g.name) is running\n" + Self.list(g.servers.map(\.port).sorted()))
         } else {
             card = .groupProblem(g, failures.sorted { $0.server.port < $1.server.port })
         }
-    }
-
-    /// A scan that begins now. One that is already under way may show what was there before.
-    private func rescan() async {
-        while scanning { try? await Task.sleep(for: .milliseconds(50)) }
-        await refresh()
     }
 
     private func mark(_ s: GroupServer, _ step: GroupProgress.Step) {

@@ -11,6 +11,8 @@ struct ContentView: View {
             if let c = model.card { CardView(card: c, model: model).padding([.horizontal, .bottom], 10) }
             if model.draft != nil {
                 GroupEditor(model: model, draft: Binding(get: { model.draft ?? GroupDraft() }, set: { if model.draft != nil { model.draft = $0 } }))
+            } else if let p = model.envPanel {
+                EnvPanelView(model: model, panel: p)
             } else {
                 if model.search.isEmpty { GroupsView(model: model) }
                 list
@@ -272,6 +274,14 @@ struct RowView: View {
                 Button(action: toggle) { Image(systemName: "chevron.right").rotationEffect(.degrees(open ? 90 : 0)) }
                     .buttonStyle(.borderless).foregroundStyle(.secondary).accessibilityLabel("Details")
             }
+            if let names = model.envChanged[l.id] {
+                HStack(spacing: 8) {
+                    warning("\(names.joined(separator: " and ")) changed after this server started")
+                    Spacer(minLength: 0)
+                    Button("Restart") { model.askRestart(l) }.buttonStyle(SoftButton(tone: .caution)).disabled(model.busy).help("The server reads the file when it starts")
+                }
+                .padding(.leading, 74)
+            }
             if open { details }
         }
         .padding(.leading, 6).padding(.trailing, 10).padding(.vertical, 5)
@@ -281,6 +291,7 @@ struct RowView: View {
             if l.kind == .dev || l.kind == .docker { Button("Open in browser") { model.openBrowser(l) }; Button("Copy address") { model.copy(model.address(l)) } }
             Button("Copy port") { model.copy(String(l.port)) }
             if l.kind == .dev || l.kind == .database { Button("Show folder") { model.openFolder(l) } }
+            if l.kind == .dev { Button("Open env file") { model.showEnv(l) } }
             if l.canStop {
                 Divider()
                 if l.kind == .dev { Button("Restart…") { model.askRestart(l) }.disabled(model.busy) }
@@ -370,6 +381,7 @@ struct RowView: View {
             HStack {
                 if l.kind == .dev || l.kind == .docker { Button("Open") { model.openBrowser(l) }.help("Open in browser") }
                 if l.kind == .dev || l.kind == .database { Button("Folder") { model.openFolder(l) }.help("Show folder") }
+                if l.kind == .dev { Button("Env") { model.showEnv(l) }.help("Open the env file in your editor") }
                 Button("Copy port") { model.copy(String(l.port)) }
                 if l.kind == .dev { Button("Restart") { model.askRestart(l) }.disabled(model.busy) }
             }

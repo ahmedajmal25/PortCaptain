@@ -66,6 +66,12 @@ import SwiftUI
         let groups = [ServerGroup(name: "Shop", servers: [part(3000, "web", "shop/apps/web"), part(3001, "api", "shop/apps/api")]),
                       ServerGroup(name: "Travel site", servers: [part(3100, "web", "travel/web"), part(3101, "api", "travel/api"), part(3102, "maps", "travel/maps")])]
         try shot("readme", readme) { $0.stopped = [old[0]]; $0.serverGroups = groups }
+        try shot("readme-env", readme) { m in
+            m.serverGroups = groups
+            m.envPanel = EnvPanel(title: "Travel site", projects: zip(groups[1].servers, [[".env.local", ".env"], [".env"], [".env"]]).map { s, names in
+                EnvPanel.Project(id: s.key, port: s.port, name: s.name, root: s.folder, files: (names + [".env.example"]).map { EnvFile(path: s.folder + "/" + $0, modified: Date()) })
+            })
+        }
         // The scenes of the demo in the README, put together by demo.py
         let demoRows = [readme[0], readme[1], readme[2], readme[5]]
         let npm = l(1, 4200, "node", nil, up: 7200, args: ["node", "/Users/me/Projects/shop/node_modules/.bin/nodemon", "server.js"])
@@ -137,6 +143,11 @@ import SwiftUI
         try shot("g-partly", Array(nine.prefix(4))) { $0.serverGroups = [garden, kitchen, demoGroup] }
         try shot("g-off", []) { $0.serverGroups = [garden, kitchen] }
         try shot("g-many", nine) { m in m.serverGroups = [garden, kitchen, demoGroup] + (1...3).map { ServerGroup(name: "A group with quite a long name \($0)", servers: demoGroup.servers) } }
+        func files(_ names: [String]) -> [EnvFile] { names.map { EnvFile(path: "/x/" + $0, modified: Date()) } }
+        let env = kitchen.servers.enumerated().map { i, s in EnvPanel.Project(id: s.key, port: s.port, name: s.name, root: s.folder, files: files([[".env.local", ".env", ".env.example"], [".env.development", ".env.example"], [], [".env"], [".env"], [".env", ".env.staging-test-accounts"], [".env"]][i])) }
+        try shot("e-panel", nine) { $0.serverGroups = [garden, kitchen]; $0.envPanel = EnvPanel(title: "Kitchen", projects: env); $0.toast = ("In VS Code", true) }
+        try shot("e-examples", nine) { $0.serverGroups = [garden, kitchen]; $0.envPanel = EnvPanel(title: "Kitchen", projects: env, showExamples: true) }
+        try shot("e-hint", Array(nine.prefix(5))) { $0.serverGroups = [garden, kitchen]; $0.envChanged = [nine[4].id: [".env"], nine[1].id: [".env.development", ".env"]]; $0.expanded = [nine[1].id] }
         let change = GroupChange(group: kitchen, starts: kitchen.servers.filter { $0.port != 3001 }, stops: stops(garden, "Garden").filter { $0.server.port != 3001 }, kept: [shared])
         try shot("g-switch", nine) { $0.serverGroups = [garden, kitchen]; $0.card = .group(change) }
         var three = change; three.stops[6 - 1].from = "Demo"; three.blocked = [(kitchen.servers[0], "portfolio")]

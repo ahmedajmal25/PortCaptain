@@ -52,6 +52,7 @@ struct SavedGroupRow: View {
                 }
             }
             .disabled(model.busy).fixedSize()
+            Button("Env") { model.showEnv(group) }.buttonStyle(SoftButton(tone: .neutral, quiet: true)).fixedSize().help("Open an env file of this group in your editor. Nothing is started or stopped.")
             Button { model.edit(group) } label: { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).frame(width: 14, height: 22).contentShape(Rectangle()) }
                 .buttonStyle(.plain).foregroundStyle(.secondary).disabled(model.busy).help("Edit").accessibilityLabel("Edit \(group.name)")
         }
