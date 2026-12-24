@@ -1,0 +1,88 @@
+import AppKit
+@testable import PortCore
+import SwiftUI
+
+/// Renders the app's real views with sample data to PNG files: `make snapshots`
+@main @MainActor struct Snapshot {
+    static func l(_ port: Int, _ pid: Int32, _ name: String, _ p: ProjectInfo?, up: Double, _ kind: Kind = .dev, _ origin: Origin = .unknown,
+                  _ addr: [String] = ["127.0.0.1"], label: String? = nil, note: String? = nil, conflict: Bool = false, args: [String] = [], brew: String? = nil) -> Listener {
+        let start = ProcessIdentity(pid: pid, startSec: Int64(Date().timeIntervalSince1970 - up), startUsec: 0)
+        return Listener(port: port, process: .init(identity: start, ppid: 1, uid: getuid(), path: "/opt/homebrew/bin/" + name, args: args.isEmpty ? [name, "server.js"] : args),
+                        addresses: addr, kind: kind, label: label, project: p, folder: p?.folder ?? "/", note: note, origin: origin,
+                        memory: 142_000_000, cpuPercent: 1.4, workers: [], conflict: conflict, brewService: brew)
+    }
+    static func p(_ name: String, _ path: String, _ branch: String? = nil, group: String? = nil, root: String? = nil) -> ProjectInfo {
+        let f = NSHomeDirectory() + "/Projects/" + path
+        return .init(name: name, groupName: group ?? name, folder: f, root: root.map { NSHomeDirectory() + "/Projects/" + $0 } ?? f, branch: branch, hasMarker: true)
+    }
+    static func main() throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let claude = Origin(tool: .claude, sessionClosed: true)
+        let web = l(3000, 4211, "node", p("shop / web", "shop/apps/web", "main", group: "shop", root: "shop"), up: 7200, .dev, .init(tool: .claude, sessionClosed: false), ["::"], args: ["node", "/Users/me/Projects/shop/node_modules/.bin/next", "dev", "--port", "3000"])
+        let rows = [web,
+            l(3001, 4212, "node", p("shop / api", "shop/apps/api", "main", group: "shop", root: "shop"), up: 7190, .dev, claude),
+            l(5173, 990, "node", p("portfolio", "portfolio", "feature/a-very-long-branch-name-for-testing"), up: 200_000, .dev, .init(tool: .cursor)),
+            l(5174, 991, "node", p("portfolio", "portfolio-copy", "main"), up: 300, .dev, .init(tool: .terminal), conflict: true),
+            l(8000, 77, "python3.12", p("old-api", "old-api"), up: 60, note: "Folder was deleted or can't be read"),
+            l(6379, 1052, "redis-server", nil, up: 9000, .database, label: "Redis", brew: "redis")]
+        let out = CommandLine.arguments[1]
+        func shot(_ name: String, _ rows: [Listener], error: String? = nil, _ edit: (AppModel) -> Void = { _ in }) throws {
+            for dark in [false, true] {
+                let m = AppModel(preview: rows, error: error); m.showAll = false; edit(m)
+                let v = NSHostingView(rootView: ContentView(model: m).background(Color(nsColor: .windowBackgroundColor)))
+                let w = NSWindow(contentRect: .init(x: 0, y: 0, width: 440, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
+                w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua); w.contentView = v
+                for _ in 0..<3 { w.setContentSize(v.fittingSize); v.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+                if name == "scrolled" { // scroll the list halfway, as a user would
+                    func find(_ v: NSView) -> NSScrollView? { (v as? NSScrollView) ?? v.subviews.lazy.compactMap(find).first }
+                    if let s = find(v), let d = s.documentView {
+                        s.contentView.scroll(to: NSPoint(x: 0, y: (d.frame.height - s.contentView.bounds.height) / 2)); s.reflectScrolledClipView(s.contentView)
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+                    } else { print("no scroll view found") }
+                }
+                guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
+                v.cacheDisplay(in: v.bounds, to: rep)
+                try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(out)/\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
+        let plan = StopPlan(listener: web, ancestors: [], otherPorts: [9229], neighbours: [])
+        try shot("list", rows)
+        try shot("details", [web]) { $0.expanded = [web.id]; $0.card = .confirm(plan) }
+        try shot("database", [rows[5]]) { $0.card = .confirmDatabase(StopPlan(listener: rows[5], ancestors: [], otherPorts: [], neighbours: [])) }
+        try shot("watcher", [web]) { $0.card = .watcher(message: "Port 3000 was taken again by shop / web (node, PID 4300). node (PID 4200) restarted it.", Watcher(process: web.process, willStop: [web.process, rows[1].process]), port: 3000) }
+        let c = Origin(tool: .claude, sessionClosed: false)
+        func svc(_ port: Int, _ name: String, _ dir: String, _ branch: String) -> Listener { l(port, Int32(port), "node", p(name, dir, branch), up: 60, .dev, c, ["::"]) }
+        let seven = [svc(3000, "garden-shop-website", "garden-shop-website", "fix/long-plant-names-on-cards"), svc(3001, "shared-photo-server", "shared-photo-server", "dev"), rows[5],
+            svc(8001, "seed-catalog", "garden-parts-seed-catalog", "test"), svc(8002, "garden-parts-local-weather-report", "garden-parts-local-weather-report", "test"),
+            svc(8003, "starter-kit", "garden-parts-watering-planner", "test"), svc(8080, "garden-door", "garden-parts-garden-door", "feature/new-calendar-layout")]
+        try shot("seven", seven)
+        try shot("misleading", [seven[5]]) { $0.card = .confirm(StopPlan(listener: seven[5], ancestors: [], otherPorts: [], neighbours: [])) }
+        let nm = l(8001, 5961, "node", nil, up: 60, args: ["node", "/Users/me/Side Projects/garden-parts-seed-catalog/node_modules/.bin/nodemon", "./src/server.ts", "--watch", "src", "--ext", "ts,json"]).process
+        let w = Watcher(process: nm, willStop: [nm])
+        try shot("nodemon", seven) { $0.card = .watcher(message: "seed-catalog is stopped and port 8001 is free. But \(w.name) (PID 5961) is still running and may start it again.", w, port: 8001) }
+        let many = seven.filter { $0.kind == .dev }.enumerated().map { i, s in
+            let n = l(1, Int32(5000 + i), "node", nil, up: 60, args: ["node", "/x/node_modules/.bin/nodemon", "a.ts"]).process
+            return StopPlan(listener: s, ancestors: [], otherPorts: [], neighbours: [], watcher: i > 1 ? Watcher(process: n, willStop: [n, s.process]) : nil)
+        }
+        try shot("killall", seven) { $0.card = .confirmGroup(title: "Kill all 6 dev servers?", name: "all dev servers", plans: many) }
+        let one = seven[3], full = l(1, 8830, "node", nil, up: 60, args: ["node", "/Users/me/Side Projects/garden-parts-seed-catalog/node_modules/.bin/nodemon", "./src/server.ts"]).process
+        try shot("onestep", seven) { $0.card = .confirm(StopPlan(listener: one, ancestors: [], otherPorts: [], neighbours: [], watcher: Watcher(process: full, willStop: [full, one.process]))) }
+        // Everything long at once: nothing may be cut off at the window edge.
+        var worst = l(65535, 99999, "python3.12", p("a-really-long-package-name-for-a-service", "a-really-long-folder-name-for-a-service-backend", "feature/very-long-branch-name-here"), up: 900_000, .dev, claude, ["::"], note: "Folder was deleted or can't be read", conflict: true)
+        worst.memory = 12_400_000_000; worst.cpuPercent = 187.4
+        try shot("worst", [worst] + seven.prefix(3))
+        try shot("copied", Array(seven.prefix(2))) { $0.toast = ("Copied 3002", true) }
+        try shot("badport", Array(seven.prefix(2))) { $0.freeStart = "99999"; $0.toast = ("Not a valid port", false) }
+        let nine = Array(seven.prefix(2)) + [svc(3005, "garden-planner-dashboard", "my-planner", "feature/new-calendar-layout")] + seven[2...5]
+            + [svc(8004, "plant-diary", "garden-parts-plant-diary", "feature/new-calendar-layout"), seven[6]]
+        try shot("nine", nine)
+        try shot("many", nine + nine.map { var x = $0; x.port += 100; return x })
+        try shot("scrolled", nine + nine.map { var x = $0; x.port += 100; return x })
+        try shot("opened", Array(seven.prefix(2))) { $0.expanded = [seven[0].id] }
+        try shot("twins", [l(4000, 1, "node", p("shop", "one/shop", "main"), up: 60), l(4001, 2, "node", p("shop", "two/shop", "feature"), up: 90)])
+        try shot("empty", [])
+        try shot("error", [], error: "Could not read listening ports: lsof took too long")
+        try shot("free", rows) { $0.search = "4000"; RunLoop.main.run(until: Date().addingTimeInterval(0.4)) }
+        try shot("success", [rows[2]]) { $0.card = .success("Stopped shop / web. Port 3000 is free.") }
+    }
+}

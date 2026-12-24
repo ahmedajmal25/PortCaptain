@@ -1,0 +1,247 @@
+import Foundation
+import Testing
+@testable import PortCore
+
+@main struct Runner { static func main() async { await Testing.__swiftPMEntryPoint() as Never } }
+
+func id(_ pid: Int32, _ start: Int64 = 1000) -> ProcessIdentity { .init(pid: pid, startSec: start, startUsec: 5) }
+func proc(_ pid: Int32, _ path: String, _ args: [String] = [], start: Int64 = 1000, ppid: Int32 = 1, uid: UInt32 = getuid()) -> ProcessSummary {
+    .init(identity: id(pid, start), ppid: ppid, uid: uid, path: path, args: args)
+}
+
+@Suite struct LsofTests {
+    @Test func parsesProcessesAndSockets() {
+        let s = LsofParser.parseListeners("p100\ncnode\nu501\nf12\ntIPv4\nd0xa\nn127.0.0.1:3000\nf13\ntIPv6\nd0xb\nn[::1]:3000\np200\ncpython3.12\nu501\nf4\ntIPv6\nd0xc\nn*:8000\n")
+        #expect(s.count == 3)
+        #expect(s[0] == RawSocket(pid: 100, uid: 501, command: "node", isIPv6: false, device: "0xa", address: "127.0.0.1", port: 3000))
+        #expect(s[1].address == "::1" && s[1].isIPv6 && s[1].pid == 100)
+        #expect(s[2].pid == 200 && s[2].address == "*" && s[2].command == "python3.12")
+    }
+    @Test func ignoresGarbage() {
+        #expect(LsofParser.parseListeners("").isEmpty)
+        #expect(LsofParser.parseListeners("p1\nf3\nn*:*\nf4\nn127.0.0.1:99999\nf5\nn127.0.0.1:1->127.0.0.1:2\nf6\n").isEmpty)
+    }
+    @Test func acceptsListenSuffix() { #expect(LsofParser.splitName("*:3000 (LISTEN)")?.1 == 3000) }
+    @Test func parsesFoldersWithSpaces() {
+        #expect(LsofParser.parseFolders("p10\nfcwd\nn/Users/me/My App\np11\nfcwd\np12\nfcwd\nn/tmp/x\n") == [10: "/Users/me/My App", 12: "/tmp/x"])
+    }
+    @Test(arguments: [("*", true), ("0.0.0.0", true), ("::", true), ("192.168.1.4", true), ("127.0.0.1", false), ("::1", false), ("fe80::1%lo0", false)])
+    func networkReach(_ a: String, _ expected: Bool) { #expect(LsofParser.isNetworkReachable(a) == expected) }
+}
+
+final class TempDir {
+    let path: String
+    init() { path = ProjectDetector.canonical(NSTemporaryDirectory()) + "/pp-" + UUID().uuidString; try! FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true) }
+    deinit { try? FileManager.default.removeItem(atPath: path) }
+    @discardableResult func dir(_ p: String) -> String { try! FileManager.default.createDirectory(atPath: path + "/" + p, withIntermediateDirectories: true); return path + "/" + p }
+    func file(_ p: String, _ text: String = "") { dir((p as NSString).deletingLastPathComponent); try! text.write(toFile: path + "/" + p, atomically: true, encoding: .utf8) }
+}
+
+@Suite struct ProjectTests {
+    let t = TempDir()
+    @Test func usesPackageName() throws {
+        t.file("folder/package.json", #"{"name":"my-site"}"#)
+        let p = try #require(ProjectDetector().detect(folder: t.dir("folder/src/deep")))
+        #expect(p.name == "my-site" && p.folder == t.path + "/folder" && p.branch == nil)
+    }
+    @Test func fallsBackToFolderName() {
+        t.file("api/pyproject.toml"); t.file("broken/package.json", "{not json"); t.file("empty/package.json", #"{"name":""}"#)
+        #expect(ProjectDetector().detect(folder: t.path + "/api")?.name == "api")
+        #expect(ProjectDetector().detect(folder: t.path + "/broken")?.name == "broken")
+        #expect(ProjectDetector().detect(folder: t.path + "/empty")?.name == "empty")
+    }
+    @Test func monorepo() throws {
+        t.file("shop/.git/HEAD", "ref: refs/heads/feature/cart\n"); t.file("shop/apps/web/package.json", #"{"name":"@shop/web"}"#)
+        let p = try #require(ProjectDetector().detect(folder: t.path + "/shop/apps/web"))
+        #expect(p.name == "shop / web" && p.groupName == "shop" && p.root == t.path + "/shop" && p.branch == "feature/cart")
+    }
+    @Test func workspaceWithoutGit() {
+        t.file("ws/package.json", #"{"name":"suite","workspaces":["a"]}"#); t.file("ws/a/package.json", #"{"name":"a"}"#)
+        #expect(ProjectDetector().detect(folder: t.path + "/ws/a")?.name == "suite / a")
+    }
+    @Test func worktreeAndDetachedHead() {
+        t.file("main/.git/worktrees/w/HEAD", "ref: refs/heads/fix\n"); t.file("w/.git", "gitdir: ../main/.git/worktrees/w\n")
+        t.file("d/.git/HEAD", "0123456789abcdef0123456789abcdef01234567\n")
+        #expect(ProjectDetector().detect(folder: t.path + "/w")?.branch == "fix")
+        #expect(ProjectDetector().detect(folder: t.path + "/d")?.branch == "detached at 0123456")
+    }
+    @Test func homeFolderRepoIsNotAProject() throws {
+        t.file("home/.git/HEAD", "ref: refs/heads/main"); t.file("home/package.json", #"{"name":"home"}"#)
+        let d = ProjectDetector(home: t.path + "/home")
+        #expect(d.detect(folder: t.path + "/home") == nil)
+        let p = try #require(d.detect(folder: t.dir("home/notes")))
+        #expect(p.name == "notes" && !p.hasMarker && p.branch == nil)
+    }
+    @Test func nodeModulesBelongToProject() {
+        t.file("app/package.json", #"{"name":"app"}"#); t.file("app/node_modules/vite/package.json", #"{"name":"vite"}"#)
+        #expect(ProjectDetector().detect(folder: t.path + "/app/node_modules/vite")?.name == "app")
+    }
+    @Test(arguments: [("starter-kit", "big-garden-parts-watering-planner", true), ("seed-catalog", "big-garden-parts-seed-catalog", false),
+                      ("shop / web", "web", false), ("shop / ui", "storefront", true), ("@acme/my_site", "my-site", false), ("web", "web-copy", false)])
+    func flagsMisleadingNames(_ name: String, _ dir: String, _ differs: Bool) {
+        let p = ProjectInfo(name: name, groupName: name, folder: "/x/" + dir, root: "/x/" + dir, branch: nil, hasMarker: true)
+        #expect((p.differingFolderName != nil) == differs)
+    }
+    @Test func deletedFolderDoesNotCrash() { #expect(ProjectDetector().detect(folder: t.path + "/gone/x")?.name == "x") }
+    @Test func systemFolders() { #expect(ProjectDetector().detect(folder: "/") == nil && ProjectDetector().detect(folder: "/opt/homebrew/var/db/redis") == nil) }
+}
+
+@Suite struct OriginTests {
+    let server = id(50, 2000)
+    func detect(_ a: [ProcessSummary], _ m: EnvMarkers = .init(), lookup: @escaping (Int32) -> ProcessSummary? = { _ in nil }) -> DetectedOrigin? {
+        OriginDetector.detect(ancestors: a, markers: m, serverStart: server, lookup: lookup)
+    }
+    let zsh = proc(40, "/bin/zsh", ["zsh"])
+    let claude = proc(30, "/Users/me/.local/share/claude/versions/2.1.0", ["claude"])
+
+    @Test func nearestParentWins() {
+        let cursor = proc(20, "/Applications/Cursor.app/Contents/MacOS/Cursor")
+        #expect(detect([zsh, claude, cursor])?.tool == .claude)
+        #expect(detect([zsh, cursor])?.tool == .cursor)
+        #expect(detect([zsh, claude])?.session == claude.identity)
+    }
+    @Test func recognisesTools() {
+        func tool(_ p: String, _ a: [String] = []) -> Tool? { SessionClassifier.tool(path: p, args: a) }
+        #expect(tool("/opt/homebrew/bin/node", ["node", "/x/@anthropic-ai/claude-code/cli.js"]) == .claude)
+        #expect(tool("/opt/homebrew/bin/node", ["node", "/Users/me/.grok/agent-host-daemon/versions/a/worker.js"]) == .grok)
+        #expect(tool("/Applications/Visual Studio Code.app/Contents/MacOS/Electron") == .vscode)
+        #expect(tool("/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal") == .terminal)
+        #expect(tool("/opt/homebrew/bin/node", ["node", "/Users/me/claude-demo/server.js"]) == nil)
+    }
+    @Test func markersNeedClearEvidence() {
+        #expect(detect([zsh]) == nil)
+        #expect(detect([], .init(termProgram: "vscode")) == nil) // VS Code or Cursor? Unknown.
+        #expect(detect([], .init(bundleID: "com.anthropic.claudefordesktop")) == nil)
+        #expect(detect([], .init(termProgram: "vscode", bundleID: "com.todesktop.230313mzl4w4u92"))?.tool == .cursor)
+        #expect(detect([], .init(termProgram: "vscode", bundleID: "com.microsoft.VSCode"))?.tool == .vscode)
+        #expect(detect([], .init(claudeCode: true))?.tool == .claude)
+    }
+    @Test func claudePIDMustStillBeClaude() {
+        let m = EnvMarkers(claudeCode: true, claudePID: 30)
+        #expect(detect([], m) { _ in claude }?.session == claude.identity)
+        let reused = proc(30, "/usr/bin/vim"), later = proc(30, "/x/claude", start: 9000)
+        #expect(detect([], m) { _ in reused }?.session != reused.identity)
+        #expect(detect([], m) { _ in later }?.session != later.identity)
+    }
+    func resolve(_ d: DetectedOrigin?, _ s: OriginRecord?, alive: Bool) -> Origin {
+        OriginStore.resolve(detected: d, stored: s, process: server, isAlive: { _ in alive }).origin
+    }
+    @Test func remembersAfterSessionCloses() {
+        let r = OriginRecord(process: server, tool: .claude, session: claude.identity)
+        #expect(resolve(nil, r, alive: true).label == "Claude")
+        #expect(resolve(nil, r, alive: false).label == "Claude (session closed)")
+        #expect(resolve(nil, nil, alive: true).label == "Unknown")
+    }
+    @Test func reusedPIDGetsNoOldOrigin() {
+        let old = OriginRecord(process: id(50, 1), tool: .claude, session: nil)
+        #expect(resolve(nil, old, alive: true) == .unknown)
+        let t = TempDir(), store = OriginStore(file: URL(fileURLWithPath: t.path + "/o.json"))
+        store.merge([old], isAlive: { _ in true })
+        #expect(store.load()[id(50, 1)] == old && store.load()[server] == nil)
+        store.merge([], isAlive: { _ in false })
+        #expect(store.load().isEmpty)
+    }
+    @Test func environmentParsingKeepsOnlyMarkers() throws {
+        var b: [UInt8] = [2, 0, 0, 0]
+        b += Array("/bin/node\0\0\0\0node\0a b.js\0SECRET_TOKEN=abc\0CLAUDECODE=1\0CLAUDE_PID=77\0TERM_PROGRAM=vscode\0".utf8)
+        let r = try #require(ProcessReader.parseProcArgs(b))
+        #expect(r.args == ["node", "a b.js"])
+        #expect(r.markers == EnvMarkers(claudeCode: true, claudePID: 77, termProgram: "vscode"))
+        #expect(!String(describing: r).contains("abc"))
+        #expect(ProcessReader.parseProcArgs([9, 0, 0, 0, 65]) != nil && ProcessReader.parseProcArgs([1]) == nil)
+    }
+}
+
+@Suite struct ClassifierTests {
+    func kind(_ port: Int, _ p: ProcessSummary, project: Bool = false) -> Kind { Classifier.classify(port: port, process: p, myUID: getuid(), hasProject: project).0 }
+    @Test func kinds() {
+        #expect(kind(5000, proc(9, "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter")) == .airplay)
+        #expect(kind(5000, proc(9, "/System/Library/CoreServices/AirPlay Receiver.app/Contents/MacOS/AirPlay Receiver")) == .airplay)
+        #expect(kind(5000, proc(9, "/opt/homebrew/bin/node"), project: true) == .dev)
+        #expect(kind(3000, proc(9, "/opt/homebrew/bin/node", uid: 0)) == .system)
+        #expect(kind(5432, proc(9, "/opt/homebrew/opt/postgresql@16/bin/postgres")) == .database)
+        #expect(kind(80, proc(9, "/Applications/Docker.app/Contents/MacOS/com.docker.backend")) == .docker)
+        #expect(kind(1, proc(9, "/usr/libexec/rapportd"), project: true) == .system)
+        #expect(kind(1, proc(9, "/Applications/Spotify.app/Contents/MacOS/Spotify")) == .app)
+        #expect(kind(1, proc(9, "/opt/homebrew/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python")) == .dev)
+        #expect(kind(1, proc(9, "/x/claude"), project: true) == .session)
+    }
+    @Test func brewFormula() {
+        #expect(Brew.formula(path: "/opt/homebrew/opt/postgresql@16/bin/postgres") == "postgresql@16")
+        #expect(Brew.formula(path: "/opt/homebrew/Cellar/redis/8.0/bin/redis-server") == "redis")
+        #expect(Brew.formula(path: "/usr/bin/redis") == nil)
+    }
+    @Test func dockerPorts() {
+        #expect(Docker.hostPorts("0.0.0.0:8080->80/tcp, [::]:3000-3001->3000-3001/tcp, 5432/tcp, 0.0.0.0:53->53/udp") == [8080, 3000, 3001])
+        let c = Docker.parse(#"{"ID":"abc","Names":"web","Image":"nginx","Ports":"0.0.0.0:8080->80/tcp"}"# + "\nnot json\n")
+        #expect(c == [8080: Container(id: "abc", name: "web", image: "nginx")])
+    }
+    @Test func cleansTerminalCodes() { #expect(!Format.clean("a\u{1b}[31mb\nc\u{202e}").unicodeScalars.contains { $0.value == 0x1b || $0.value == 0x202e || $0.value == 10 }) }
+}
+
+/// Opens a real listening socket in this test process.
+func listen4(_ port: UInt16 = 0) -> (fd: Int32, port: Int) {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    var a = sockaddr_in(); a.sin_family = sa_family_t(AF_INET); a.sin_port = port.bigEndian; a.sin_addr.s_addr = inet_addr("127.0.0.1")
+    var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+    withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { _ = bind(fd, $0, len); _ = listen(fd, 1); _ = getsockname(fd, $0, &len) } }
+    return (fd, Int(UInt16(bigEndian: a.sin_port)))
+}
+
+final class Signals: @unchecked Sendable { var sent: [Int32] = [] }
+
+@Suite(.serialized) struct SafetyTests {
+    @Test func probeSeesLoopbackListener() {
+        let l = listen4()
+        #expect(PortProbe.test(l.port) == .inUse)
+        #expect(PortProbe.nextFree(from: l.port, occupied: []) != l.port)
+        close(l.fd)
+        #expect(PortProbe.test(l.port) == .free)
+    }
+    func setup() throws -> (Process, Int, PortScanner, Signals, Stopper) {
+        let l = listen4(); close(l.fd)
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/nc"); p.arguments = ["-l", "127.0.0.1", "\(l.port)"]
+        p.standardInput = FileHandle.nullDevice
+        try p.run()
+        let scanner = PortScanner(store: OriginStore(file: URL(fileURLWithPath: NSTemporaryDirectory() + "/pp-test-\(UUID()).json")))
+        for _ in 0..<40 { if try !scanner.sockets(port: l.port).isEmpty { break }; usleep(50_000) }
+        let s = Signals()
+        return (p, l.port, scanner, s, Stopper(scanner: scanner) { pid, _ in s.sent.append(pid); return 0 })
+    }
+    func listener(_ p: ProcessSummary, _ port: Int, _ kind: Kind = .dev) -> Listener {
+        Listener(port: port, process: p, addresses: ["127.0.0.1"], kind: kind, origin: .unknown, workers: [], conflict: false)
+    }
+    @Test func signalsOnlyTheVerifiedProcess() throws {
+        let (p, port, _, signals, stopper) = try setup(); defer { p.terminate() }
+        let real = try #require(ProcessReader.summary(p.processIdentifier))
+        let reused = ProcessSummary(identity: .init(pid: real.pid, startSec: real.identity.startSec - 60, startUsec: 0), ppid: real.ppid, uid: real.uid, path: real.path, args: real.args)
+        #expect(throws: StopError.self) { try stopper.stop(stopper.plan(listener(reused, port))) }           // other start time
+        #expect(throws: StopError.self) { try stopper.stop(stopper.plan(listener(real, port + 1))) }         // not on that port
+        #expect(throws: StopError.self) { try stopper.stop(stopper.plan(listener(reused, port)), force: true) }
+        for k in [Kind.system, .airplay, .session, .app, .docker] {
+            #expect(throws: StopError.self) { try stopper.stop(stopper.plan(listener(real, port, k))) }
+        }
+        #expect(signals.sent.isEmpty)
+        // The fake signal does nothing, so the port must be reported as still in use.
+        guard case .stillRunning = try stopper.stop(stopper.plan(listener(real, port)), grace: 0.3) else { Issue.record("expected stillRunning"); return }
+        #expect(signals.sent == [real.pid])
+    }
+    @Test func neverStopsSessionsOrItself() throws {
+        #expect(Stopper.refusal(proc(1, "/sbin/launchd", uid: 0)) != nil)
+        #expect(Stopper.refusal(proc(99999, "/x/claude")) != nil)
+        #expect(Stopper.refusal(proc(99999, "/bin/zsh", ["-zsh"])) != nil)
+        #expect(Stopper.refusal(proc(99999, "/bin/bash", ["bash", "run.sh"])) == nil)
+        #expect(Stopper.refusal(proc(99999, "/x/node", uid: 0)) != nil)
+        #expect(Stopper.refusal(try #require(ProcessReader.summary(getpid()))) != nil)
+        #expect(Stopper.refusal(try #require(ProcessReader.summary(getppid()))) != nil)
+    }
+    @Test(arguments: [(["node", "/a b/node_modules/.bin/nodemon", "./src/server.ts"], "nodemon"), (["node", "/x/nodemon/bin/nodemon.js"], "nodemon"),
+                      (["node", "--watch", "s.js"], "node --watch"), (["node", "/x/.bin/tsx", "watch", "s.ts"], "tsx watch"), (["node", "supervisor.js"], "node")])
+    func namesWatchers(_ args: [String], _ name: String) { #expect(Watcher(process: proc(9, "/x/node", args), willStop: []).name == name) }
+    @Test func parentsStopAtTheSession() {
+        let chain = [proc(9, "/x/node", ["node", "nodemon"]), proc(8, "/bin/zsh", ["-zsh"]), proc(7, "/x/sh", ["sh", "y"])]
+        #expect(Stopper.ownParents(chain).map(\.pid) == [9])
+        #expect(Stopper.isKnownWatcher(proc(9, "/x/node", ["node", "/p/node_modules/.bin/nodemon", "a.js"])))
+        #expect(!Stopper.isKnownWatcher(proc(9, "/x/node", ["node", "server.js"])))
+    }
+}
