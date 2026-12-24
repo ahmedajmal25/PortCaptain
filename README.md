@@ -33,7 +33,7 @@ Then, either way:
 
 1. Open PortCaptain. macOS says it can't check the app, because it isn't notarized by Apple (that needs a paid developer account). Close the message.
 2. Go to System Settings > Privacy & Security, scroll down and click **Open Anyway**. This is needed once per version.
-3. Click the plug icon in the menu bar.
+3. Click the PortCaptain icon in the menu bar.
 
 Without Homebrew, the `port` command is a [separate download](https://github.com/ahmedajmal25/PortCaptain/releases/latest). If you'd rather not trust a download, build both yourself:
 
@@ -49,7 +49,7 @@ make install
 
 This puts the app in `/Applications` and `port` in `~/.local/bin`, then opens the app. It stops if a different `port` command exists. `make` only builds. If your shell does not find `port`, add `~/.local/bin` to your `PATH`.
 
-To update, run `git pull` and `make install` in the same folder.
+To update, run `git pull` and `make install` in the same folder. With Homebrew, run `brew update` and `brew upgrade`.
 
 Launch at login: gear menu in the app.
 
@@ -101,7 +101,7 @@ If you installed with Homebrew, remove it with `brew uninstall --zap --cask port
 - Starting a server again repeats the original command with its environment. Both are kept in memory only and forgotten when the app quits. Its output goes to `~/Library/Logs/PortCaptain`. If the command isn't fully visible, for example because one command runs several servers, the app restarts only the part it is sure about, or says that it can't.
 - "Stop project" covers the project's servers, not databases. In a monorepo it covers all packages of the repo.
 - Ports below 1024 can't be tested without admin rights.
-- The app is signed for this Mac only. After a rebuild macOS may ask again for access to folders such as Documents.
+- The app has no Apple developer signature. After an update or a rebuild macOS may ask again for access to folders such as Documents.
 - The full command of a server is shown as is, including any password passed as an argument.
 
 ## Development
@@ -111,6 +111,7 @@ If you installed with Homebrew, remove it with `brew uninstall --zap --cask port
 - `make test`: unit tests
 - `make live-test` and `make app-test`: stop throwaway servers they start themselves in temp folders
 - `make demo`: the animation above (needs Python with Pillow)
+- `make icon`: the app icon, drawn from the logo in `Logo.swift`
 - `make dist`: the files for a release, in `build/dist`
 - `make snapshots`: pictures of the app in `build/snapshots`
 

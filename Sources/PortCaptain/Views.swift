@@ -22,9 +22,9 @@ struct ContentView: View {
     private var header: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
-                Image(systemName: "powerplug.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                Logo().fill(.white).frame(width: 21, height: 21)
                     .frame(width: 30, height: 30)
-                    .background(LinearGradient(colors: [Color(red: 0.23, green: 0.45, blue: 0.96), Color(red: 0.55, green: 0.27, blue: 0.90)],
+                    .background(LinearGradient(colors: [Logo.top, Logo.bottom].map { Color(red: $0.red, green: $0.green, blue: $0.blue) },
                                                startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 8))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
@@ -76,7 +76,7 @@ struct ContentView: View {
             if !model.loaded {
                 ProgressView().controlSize(.small).padding(30)
             } else if groups.isEmpty, stopped.isEmpty || model.search.isEmpty, model.error == nil, model.answer == nil {
-                Notice(icon: model.search.isEmpty ? "powerplug.fill" : "magnifyingglass", title: model.search.isEmpty ? "No dev servers running" : "Nothing found",
+                Notice(icon: model.search.isEmpty ? Logo.name : "magnifyingglass", title: model.search.isEmpty ? "No dev servers running" : "Nothing found",
                        text: model.search.isEmpty ? "Servers appear here as soon as they start." : nil) { EmptyView() }
             }
             if !groups.isEmpty || !stopped.isEmpty {
@@ -143,7 +143,7 @@ struct Notice<Actions: View>: View {
     @ViewBuilder let actions: Actions
     var body: some View {
         VStack(spacing: 6) {
-            Image(systemName: icon).font(.title).foregroundStyle(tone.color)
+            Symbol(icon, logoSize: 28, relativeTo: .title).font(.title).foregroundStyle(tone.color)
             Text(title).font(.headline)
             if let text { Text(text).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true) }
             actions
@@ -237,7 +237,7 @@ struct Badge: View {
     let text: String?, tone: Tone, icon: String
     init(_ text: String?, _ tone: Tone, icon: String) { self.text = text; self.tone = tone; self.icon = icon }
     var body: some View {
-        HStack(spacing: 3) { Image(systemName: icon).font(.system(size: 8, weight: .bold)).foregroundStyle(tone.color); if let text { Text(text) } }
+        HStack(spacing: 3) { Symbol(icon, logoSize: 11, relativeTo: .caption).font(.system(size: 8, weight: .bold)).foregroundStyle(tone.color); if let text { Text(text) } }
             .font(.caption2.weight(.semibold)).lineLimit(1).frame(minHeight: 13)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .foregroundStyle(.secondary).background(Color.primary.opacity(0.07), in: Capsule())

@@ -41,7 +41,7 @@ extension Tool {
         case .claude: return "sparkle"
         case .grok: return "bolt.fill"
         case .codex, .gemini, .copilot, .opencode, .aider: return "sparkle"
-        case .portcaptain: return "powerplug.fill"
+        case .portcaptain: return Logo.name
         case .vscode, .cursor, .windsurf, .zed, .jetbrains: return "chevron.left.forwardslash.chevron.right"
         case .terminal: return "terminal.fill"
         }

@@ -11,7 +11,7 @@ BIN_DIR  ?= $(HOME)/.local/bin
 APP_DIR  ?= /Applications
 FW       := $(CLT)/Library/Developer/Frameworks
 
-.PHONY: all test live-test app-test snapshots demo install dist
+.PHONY: all test live-test app-test snapshots demo icon install dist
 all: build/port $(APP)
 
 # One shared module, linked into the app, the command and the tests.
@@ -23,10 +23,11 @@ build/port: build/libPortCore.a $(wildcard Sources/port/*.swift)
 	@$(SWIFTC) -O -module-name port -I build -L build -lPortCore Sources/port/*.swift -o $@
 	@codesign --force --sign - $@
 
-$(APP): build/libPortCore.a $(APP_SRC) Resources/Info.plist LICENSE
+$(APP): build/libPortCore.a $(APP_SRC) Resources/Info.plist Resources/AppIcon.icns LICENSE
 	@mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	@$(SWIFTC) -O -module-name PortCaptain -I build -L build -lPortCore $(APP_SRC) -o $(APP)/Contents/MacOS/PortCaptain
 	cp Resources/Info.plist $(APP)/Contents/Info.plist
+	cp Resources/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
 	cp LICENSE $(APP)/Contents/Resources/LICENSE
 	@codesign --force --sign - $(APP)
 
@@ -53,6 +54,13 @@ snapshots: build/snapshot
 # The animation in the README. Needs Python with Pillow.
 demo: snapshots
 	python3 Tests/Snapshot/demo.py build/snapshots docs/demo.gif
+
+# Draws Resources/AppIcon.icns again, after a change to Logo.swift
+icon:
+	@mkdir -p build/AppIcon.iconset
+	@$(SWIFTC) -module-name Icon Sources/PortCaptain/Logo.swift Resources/Icon/icon.swift -o build/icon-tool
+	./build/icon-tool build/AppIcon.iconset
+	iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
 
 # Drives the app's real stop logic against throwaway servers.
 build/apptest: build/libPortCore.a $(APP_SRC) Tests/AppFlow/AppFlow.swift
