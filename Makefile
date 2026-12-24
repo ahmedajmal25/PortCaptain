@@ -62,6 +62,7 @@ app-test: build/apptest
 	./build/apptest
 
 # The files for a GitHub release, in build/dist
+# After publishing one, put the new version and checksums in ahmedajmal25/homebrew-tap.
 dist: all
 	@mkdir -p build/dist
 	ditto -c -k --norsrc --noextattr --keepParent $(APP) build/dist/PortCaptain.zip

@@ -11,16 +11,31 @@ A native macOS menu bar app and a command, `port`. For every dev server it shows
 - **Handles nodemon:** stops the watcher too, so the server doesn't come straight back.
 - **Private:** no account, no network requests, no third-party code.
 
-## Download
+## Install
 
-**[Download PortCaptain.zip](https://github.com/ahmedajmal25/PortCaptain/releases/latest/download/PortCaptain.zip)** for Apple Silicon Macs with macOS 14 or later.
+For Apple Silicon Macs with macOS 14 or later.
 
-1. Open the zip and move PortCaptain to your Applications folder.
-2. Open it. macOS says it can't check the app, because it isn't notarized by Apple (that needs a paid developer account). Close the message.
-3. Go to System Settings > Privacy & Security, scroll down and click **Open Anyway**. This is needed once per version.
-4. Click the plug icon in the menu bar.
+With [Homebrew](https://brew.sh):
 
-The `port` command is a [separate download](https://github.com/ahmedajmal25/PortCaptain/releases/latest). If you'd rather not trust a download, build both yourself:
+```bash
+brew install --cask ahmedajmal25/tap/portcaptain
+```
+
+And, if you want it, the `port` command for the terminal (not together with MacPorts, which has its own `port`):
+
+```bash
+brew install ahmedajmal25/tap/portcaptain-cli
+```
+
+Without Homebrew: **[download PortCaptain.zip](https://github.com/ahmedajmal25/PortCaptain/releases/latest/download/PortCaptain.zip)**, open the zip and move PortCaptain to your Applications folder.
+
+Then, either way:
+
+1. Open PortCaptain. macOS says it can't check the app, because it isn't notarized by Apple (that needs a paid developer account). Close the message.
+2. Go to System Settings > Privacy & Security, scroll down and click **Open Anyway**. This is needed once per version.
+3. Click the plug icon in the menu bar.
+
+Without Homebrew, the `port` command is a [separate download](https://github.com/ahmedajmal25/PortCaptain/releases/latest). If you'd rather not trust a download, build both yourself:
 
 ## Build it yourself
 
@@ -38,7 +53,7 @@ To update, run `git pull` and `make install` in the same folder.
 
 Launch at login: gear menu in the app.
 
-To remove PortCaptain, turn off "Launch at login", quit the app, and move these to the Trash: `/Applications/PortCaptain.app`, `~/.local/bin/port`, `~/Library/Application Support/PortCaptain` and `~/Library/Logs/PortCaptain`.
+If you installed with Homebrew, remove it with `brew uninstall --zap --cask portcaptain` and `brew uninstall portcaptain-cli`. Otherwise, turn off "Launch at login", quit the app, and move these to the Trash: `/Applications/PortCaptain.app`, `~/.local/bin/port`, `~/Library/Application Support/PortCaptain` and `~/Library/Logs/PortCaptain`.
 
 ## App
 
