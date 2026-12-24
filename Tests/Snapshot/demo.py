@@ -1,4 +1,4 @@
-"""Puts the demo scenes from `make snapshots` together as docs/demo.gif. Needs Pillow: `make demo`"""
+"""Puts the demo scenes from `make snapshots` together as docs/portcaptain-demo.gif. Needs Pillow: `make demo`"""
 import sys
 from PIL import Image, ImageDraw, ImageFont
 

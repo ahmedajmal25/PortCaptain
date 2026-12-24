@@ -2,7 +2,7 @@
 
 **Your coding tools leave servers running. See who started each one, and stop only the right one.**
 
-<img src="docs/demo.gif" width="440" alt="Demo: port 3000 is busy. PortCaptain shows the server that uses it, stops it together with nodemon, and starts it again with one click.">
+<img src="docs/portcaptain-demo.gif" width="440" alt="Demo: port 3000 is busy. PortCaptain shows the server that uses it, stops it together with nodemon, and starts it again with one click.">
 
 A native macOS menu bar app and a command, `port`. For every dev server it shows the project, folder, branch, uptime, memory and the tool that started it, such as an AI coding agent, Cursor, VS Code, Windsurf, Zed, JetBrains or a terminal.
 
@@ -58,8 +58,8 @@ If you installed with Homebrew, remove it with `brew uninstall --zap --cask port
 ## App
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/portcaptain-dark.png">
-  <img src="docs/portcaptain-light.png" width="440" alt="The PortCaptain window: dev servers grouped by project, each with its port, uptime, branch, folder, the tool that started it, and memory use">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/window-dark.png">
+  <img src="docs/window-light.png" width="440" alt="The PortCaptain window: dev servers grouped by project, each with its port, uptime, branch, folder, the tool that started it, and memory use">
 </picture>
 
 - The stop button on a row stops that server. "Stop project" stops all servers of a project.
