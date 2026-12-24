@@ -47,6 +47,16 @@ import SwiftUI
         }
         let plan = StopPlan(listener: web, ancestors: [], otherPorts: [9229], neighbours: [])
         try shot("list", rows)
+        // The picture in the README
+        func demo(_ x: Listener, _ megabytes: UInt64, _ cpu: Double) -> Listener { var x = x; x.memory = numericCast(megabytes * 1_048_576); x.cpuPercent = cpu; return x }
+        let shopOrigin = Origin(tool: .vscode)
+        try shot("readme", [
+            demo(l(3000, 4211, "node", p("shop / web", "shop/apps/web", "main", group: "shop", root: "shop"), up: 7200, .dev, shopOrigin, ["::"]), 412, 1.8),
+            demo(l(3001, 4212, "node", p("shop / api", "shop/apps/api", "main", group: "shop", root: "shop"), up: 7190, .dev, shopOrigin), 186, 0.4),
+            demo(l(5173, 990, "node", p("portfolio", "portfolio", "new-gallery"), up: 200_000, .dev, .init(tool: .cursor)), 143, 0.1),
+            demo(l(5174, 991, "node", p("portfolio", "portfolio-copy", "main"), up: 300, .dev, .init(tool: .terminal)), 138, 0.2),
+            demo(l(8000, 1207, "python3.12", p("weather-api", "weather-api", "main"), up: 2700, .dev, .init(tool: .terminal)), 64, 0.3),
+            demo(l(6379, 1052, "redis-server", nil, up: 9000, .database, label: "Redis", brew: "redis"), 5, 0.2)])
         try shot("details", [web]) { $0.expanded = [web.id]; $0.card = .confirm(plan) }
         try shot("database", [rows[5]]) { $0.card = .confirmDatabase(StopPlan(listener: rows[5], ancestors: [], otherPorts: [], neighbours: [])) }
         try shot("watcher", [web]) { $0.card = .watcher(message: "Port 3000 was taken again by shop / web (node, PID 4300). node (PID 4200) restarted it.", Watcher(process: web.process, willStop: [web.process, rows[1].process]), port: 3000) }

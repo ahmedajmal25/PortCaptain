@@ -2,6 +2,11 @@
 
 Shows what runs on each port of this Mac and stops only the server you pick. A menu bar app and a command, `port`, share the same code.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/portpilot-dark.png">
+  <img src="docs/portpilot-light.png" width="440" alt="The PortPilot window: dev servers grouped by project, each with its port, uptime, branch, folder, the tool that started it, and memory use">
+</picture>
+
 ## Download and install
 
 Needs macOS 14 or later on Apple Silicon and the Command Line Tools (`xcode-select --install`). Xcode is not needed.
@@ -19,6 +24,14 @@ To update, run `git pull` and `make install` in the same folder.
 Launch at login: gear menu in the app.
 
 To remove PortPilot, turn off "Launch at login", quit the app, and move these to the Trash: `/Applications/PortPilot.app`, `~/.local/bin/port` and `~/Library/Application Support/PortPilot`.
+
+## App
+
+- The stop button on a row stops that server. "Stop project" stops all servers of a project.
+- "Kill all" stops every dev server. It lists them first and asks. Databases and Docker containers keep running.
+- If a watcher such as nodemon would start a server again, the app offers to stop it too.
+- The arrow on a row shows the process, PID, start time, full command and folder.
+- "Find and copy" copies the next free port.
 
 ## Command
 
@@ -45,7 +58,7 @@ To remove PortPilot, turn off "Launch at login", quit the app, and move these to
 
 ## Good to know
 
-- **Started by** comes from the parent processes, or from markers the tool leaves in the server's environment (`CLAUDECODE`, or `TERM_PROGRAM` with the app's bundle ID). Without clear evidence it says Unknown. No marker is known for Grok, so Grok servers are recognised only while Grok is still a parent process.
+- **Started by** comes from the parent processes, or from markers the tool leaves in the server's environment (such as `TERM_PROGRAM` with the app's bundle ID). Without clear evidence it says Unknown. No marker is known for Grok, so Grok servers are recognised only while Grok is still a parent process.
 - Origins are saved in `~/Library/Application Support/PortPilot/origins.json` with PID and start time, never with other environment values. The app must be running to catch a server before its session closes.
 - "Stop project" covers the project's servers, not databases. In a monorepo it covers all packages of the repo.
 - Ports below 1024 can't be tested without admin rights.
