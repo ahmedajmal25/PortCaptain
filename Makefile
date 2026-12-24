@@ -11,7 +11,7 @@ BIN_DIR  ?= $(HOME)/.local/bin
 APP_DIR  ?= /Applications
 FW       := $(CLT)/Library/Developer/Frameworks
 
-.PHONY: all test live-test app-test snapshots demo icon install dist
+.PHONY: all test live-test app-test group-test snapshots demo icon install dist
 all: build/port $(APP)
 
 # One shared module, linked into the app, the command and the tests.
@@ -53,7 +53,7 @@ snapshots: build/snapshot
 
 # The animation in the README. Needs Python with Pillow.
 demo: snapshots
-	python3 Tests/Snapshot/demo.py build/snapshots docs/portcaptain-demo.gif
+	python3 Tests/Snapshot/demo.py build/snapshots docs/demo-animation.gif
 
 # Draws Resources/AppIcon.icns again, after a change to Logo.swift
 icon:
@@ -68,6 +68,13 @@ build/apptest: build/libPortCore.a $(APP_SRC) Tests/AppFlow/AppFlow.swift
 
 app-test: build/apptest
 	./build/apptest
+
+# Starts, stops and switches groups of throwaway servers.
+build/grouptest: build/libPortCore.a $(APP_SRC) Tests/GroupFlow/GroupFlow.swift
+	@$(SWIFTC) -module-name PortCaptainGroups -I build -L build -lPortCore $(filter-out %/App.swift,$(APP_SRC)) Tests/GroupFlow/GroupFlow.swift -o $@
+
+group-test: build/grouptest
+	./build/grouptest
 
 # The files for a GitHub release, in build/dist
 # After publishing one, put the new version and checksums in ahmedajmal25/homebrew-tap.

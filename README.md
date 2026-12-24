@@ -2,11 +2,12 @@
 
 **Your coding tools leave servers running. See who started each one, and stop only the right one.**
 
-<img src="docs/portcaptain-demo.gif" width="440" alt="Demo: port 3000 is busy. PortCaptain shows the server that uses it, stops it together with nodemon, and starts it again with one click.">
+<img src="docs/demo-animation.gif" width="440" alt="Demo: port 3000 is busy. PortCaptain shows the server that uses it, stops it together with nodemon, and starts it again with one click.">
 
 A native macOS menu bar app and a command, `port`. For every dev server it shows the project, folder, branch, uptime, memory and the tool that started it, such as an AI coding agent, Cursor, VS Code, Windsurf, Zed, JetBrains or a terminal.
 
 - **Careful:** right before a stop it checks that the process is still the one you saw. It never stops macOS, Docker itself, your editor, your terminal or a running agent session.
+- **Groups:** save the projects that belong together, then start or stop all of them at once, or switch from one group to another.
 - **Undo:** start a stopped server again with the same command, folder and settings.
 - **Handles nodemon:** stops the watcher too, so the server doesn't come straight back.
 - **Private:** no account, no network requests, no third-party code.
@@ -58,10 +59,13 @@ If you installed with Homebrew, remove it with `brew uninstall --zap --cask port
 ## App
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/window-dark.png">
-  <img src="docs/window-light.png" width="440" alt="The PortCaptain window: dev servers grouped by project, each with its port, uptime, branch, folder, the tool that started it, and memory use">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/groups-dark.png">
+  <img src="docs/groups-light.png" width="440" alt="The PortCaptain window: two saved groups with Start, Stop and Switch, then dev servers grouped by project, each with its port, uptime, branch, folder, the tool that started it, and memory use">
 </picture>
 
+- "New group" saves projects that belong together. Tick them in a folder, or take the servers that run now. Ports come from each project's start command or `.env` file and can be changed.
+- "Start" runs what isn't running yet and stops nothing. "Switch" stops the other groups first, after showing the full list. A server that both groups have keeps running, and so do databases and servers in no group.
+- If a server of a group fails, the app shows its last output, and the others keep running. A port used by something else is reported, never taken.
 - The stop button on a row stops that server. "Stop project" stops all servers of a project.
 - "Recently stopped" lists what you stopped here, with a button to start it again. "Restart" in an opened row does both.
 - "Kill all" stops every dev server. It lists them first and asks. Databases and Docker containers keep running.
@@ -98,6 +102,8 @@ If you installed with Homebrew, remove it with `brew uninstall --zap --cask port
 
 - **Started by** comes from the parent processes, or from markers the tool leaves in the server's environment (such as `TERM_PROGRAM` with the app's bundle ID). Without clear evidence it says Unknown. No marker is known for Grok, so Grok servers are recognised only while Grok is still a parent process.
 - Origins are saved in `~/Library/Application Support/PortCaptain/origins.json` with PID and start time, never with other environment values. The app must be running to catch a server before its session closes.
+- Groups are saved in `~/Library/Application Support/PortCaptain/groups.json`, readable only by you: names, folders, ports, commands and the settings you type in. Don't put passwords there; keep them in the project's `.env` file, from which PortCaptain reads only the port.
+- A group starts its servers with the environment of a new terminal window and the port in `PORT`. Commands run directly, not in a shell, so put something like `a && b` in a script.
 - Starting a server again repeats the original command with its environment. Both are kept in memory only and forgotten when the app quits. Its output goes to `~/Library/Logs/PortCaptain`. If the command isn't fully visible, for example because one command runs several servers, the app restarts only the part it is sure about, or says that it can't.
 - "Stop project" covers the project's servers, not databases. In a monorepo it covers all packages of the repo.
 - Ports below 1024 can't be tested without admin rights.
@@ -109,7 +115,7 @@ If you installed with Homebrew, remove it with `brew uninstall --zap --cask port
 `Sources/PortCore` is the shared module, `Sources/port` the command, `Sources/PortCaptain` the app.
 
 - `make test`: unit tests
-- `make live-test` and `make app-test`: stop throwaway servers they start themselves in temp folders
+- `make live-test`, `make app-test` and `make group-test`: start and stop throwaway servers of their own in temp folders
 - `make demo`: the animation above (needs Python with Pillow)
 - `make icon`: the app icon, drawn from the logo in `Logo.swift`
 - `make dist`: the files for a release, in `build/dist`

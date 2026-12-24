@@ -9,7 +9,12 @@ struct ContentView: View {
         VStack(spacing: 0) {
             header.padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 10)
             if let c = model.card { CardView(card: c, model: model).padding([.horizontal, .bottom], 10) }
-            list
+            if model.draft != nil {
+                GroupEditor(model: model, draft: Binding(get: { model.draft ?? GroupDraft() }, set: { if model.draft != nil { model.draft = $0 } }))
+            } else {
+                if model.search.isEmpty { GroupsView(model: model) }
+                list
+            }
             Divider()
             footer.padding(.horizontal, 12).padding(.vertical, 8)
         }
@@ -60,7 +65,7 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var list: some View {
-        let groups = model.groups, stopped = model.recentlyStopped
+        let groups = model.listed, stopped = model.recentlyStopped
         VStack(spacing: 0) {
             if let e = model.error {
                 Notice(icon: "exclamationmark.triangle.fill", title: "Can't read the ports", text: e, tone: .caution) {
@@ -87,7 +92,7 @@ struct ContentView: View {
                     }
                         .padding(.horizontal, 10).padding(.bottom, 10)
                 }
-                .frame(maxHeight: min(model.card == nil ? 640 : 380, (NSScreen.main?.visibleFrame.height ?? 800) - (model.card == nil ? 170 : 430)))
+                .frame(maxHeight: max(150, min(model.card == nil ? 640 : 380, (NSScreen.main?.visibleFrame.height ?? 800) - (model.card == nil ? 170 : 430)) - (model.search.isEmpty ? CGFloat(min(model.serverGroups.count, 4)) * 57 + 22 : 0)))
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -389,9 +394,11 @@ struct CardView: View {
     private var tone: Tone {
         switch card {
         case .confirm, .confirmDatabase, .confirmGroup, .force: return .danger
-        case .watcher, .problem: return .caution
+        case .watcher, .leftovers, .problem: return .caution
         case .success: return .good
-        case .working, .confirmRestart: return Tone.accent
+        case .group(let c): return c.starts == nil ? .danger : .accent
+        case .groupProblem: return .caution
+        case .working, .progress, .confirmRestart: return Tone.accent
         }
     }
     private var main: SoftButton { SoftButton(tone: .danger, filled: true) }
@@ -462,6 +469,9 @@ struct CardView: View {
             }
             if model.rows.contains(where: { $0.kind == .database || $0.kind == .docker }) { text("Databases and Docker containers keep running.") }
             HStack { Spacer(); cancel; Button(plans.count == 1 ? "Stop 1 server" : "Stop \(plans.count) servers", role: .destructive) { model.stopAll(plans, name: name) }.buttonStyle(main) }
+        case .group(let c): GroupChangeView(change: c, model: model)
+        case .progress(let p): GroupProgressView(progress: p)
+        case .groupProblem(let g, let f): GroupProblemView(group: g, failures: f, model: model)
         case .working(let s):
             HStack(spacing: 8) { ProgressView().controlSize(.small); Text(Format.clean(s)) }
         case .force(let plans):
@@ -478,15 +488,27 @@ struct CardView: View {
             text("This will stop exactly:")
             processes(w.willStop.map { "PID \($0.pid)  \($0.command)" })
             HStack { Spacer(); Button("Leave it") { model.card = nil }.keyboardShortcut(.cancelAction).buttonStyle(SoftButton(tone: .neutral)); Button("Stop \(Format.clean(w.name))", role: .destructive) { model.stopWatcher(w, port: port) }.buttonStyle(main) }
-        case .success(let s): message(s, "checkmark.circle.fill")
+        case .leftovers(let list, let other):
+            let one = list.count == 1
+            title(one ? "Stop the old \(list[0].server.listener.title) first?" : "Stop what is left of \(list.count) servers first?")
+            text("Not started yet: part of the old command is still running, and two copies would get in each other's way. This will stop exactly:")
+            processes(list.flatMap { $0.process.willStop }.map { "PID \($0.pid)  \($0.command)" })
+            if !other.isEmpty { text(Format.clean(other)) }
+            HStack { Spacer(); cancel; Button("Stop and start again") { model.startAgain(stopping: list) }.keyboardShortcut(.defaultAction).buttonStyle(main) }
+        case .success(let s):
+            let lines = s.split(separator: "\n", maxSplits: 1).map(String.init)
+            message(lines.first ?? "", "checkmark.circle.fill", details: lines.count > 1 ? lines[1] : nil)
         case .problem(let s): message(s, "exclamationmark.triangle.fill")
         }
     }
 
-    private func message(_ s: String, _ icon: String) -> some View {
+    private func message(_ first: String, _ icon: String, details rest: String? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: icon).foregroundStyle(tone.color)
-            Text(Format.clean(s)).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Format.clean(first)).fixedSize(horizontal: false, vertical: true)
+                if let rest { Text(Format.clean(rest)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            }
             Spacer(minLength: 0)
             Button { model.card = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).accessibilityLabel("Dismiss")
         }

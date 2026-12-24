@@ -13,8 +13,19 @@ enum Card {
     case working(String)
     case force([StopPlan])
     case watcher(message: String, Watcher, port: Int)
+    /// Not started again, because part of the old command still runs. The message holds other problems, if any.
+    case leftovers([Leftover], message: String)
+    case group(GroupChange)
+    case progress(GroupProgress)
+    case groupProblem(ServerGroup, [GroupFailure])
+    /// The first line is the result, further lines are details.
     case success(String)
     case problem(String)
+}
+
+struct Leftover {
+    let server: Stopped
+    let process: Watcher
 }
 
 /// A server that was stopped here and can be started again. Forgotten when the app quits.
@@ -43,13 +54,22 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
     @Published var freeStart = "3000"
     @Published var toast: (text: String, ok: Bool)?
     @Published var stopped: [Stopped] = []
+    @Published var serverGroups: [ServerGroup] = []
+    @Published var draft: GroupDraft?
+    @Published var busyGroup: UUID?
+    /// Started from a group here, to find those that never opened their port
+    var launched: [String: ProcessIdentity] = [:]
+    let groupStore: GroupStore?
+    let defaults: UserDefaults
+    /// Several services building at once need longer than one.
+    var startTimeout: TimeInterval = 60
     @Published private(set) var hotKeyOn = false
     @Published private(set) var loginStatus = SMAppService.Status.notRegistered
 
-    private let scanner = PortScanner()
-    private let stopper: Stopper
+    let scanner = PortScanner()
+    let stopper: Stopper
     private let scanQueue = DispatchQueue(label: "portcaptain.scan", qos: .utility)
-    private let workQueue = DispatchQueue(label: "portcaptain.work", qos: .userInitiated, attributes: .concurrent)
+    let workQueue = DispatchQueue(label: "portcaptain.work", qos: .userInitiated, attributes: .concurrent)
     /// Where the content is on screen right now: under the icon, or in the shortcut's window
     private var places: Set<String> = []
     private var visible: Bool { !places.isEmpty }
@@ -57,8 +77,10 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
     private var loop: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
 
-    init() {
+    init(groupStore: GroupStore = GroupStore(), defaults: UserDefaults = .standard) {
+        self.groupStore = groupStore; self.defaults = defaults
         stopper = Stopper(scanner: scanner)
+        do { serverGroups = try groupStore.load() } catch { card = .problem(error.localizedDescription) }
         loginStatus = SMAppService.mainApp.status
         if UserDefaults.standard.bool(forKey: "hotKey") { setHotKey(true) }
         restartLoop()
@@ -66,6 +88,7 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
 
     /// Fixed data for screenshots, without any scanning.
     init(preview: [Listener], error: String? = nil) {
+        groupStore = nil; defaults = .standard
         stopper = Stopper(scanner: scanner)
         rows = preview; loaded = true; self.error = error; updated = Date()
     }
@@ -92,7 +115,7 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
         }
     }
 
-    private func background<T: Sendable>(_ q: DispatchQueue, _ work: @escaping @Sendable () throws -> T) async -> Result<T, Error> {
+    func background<T: Sendable>(_ q: DispatchQueue, _ work: @escaping @Sendable () throws -> T) async -> Result<T, Error> {
         await withCheckedContinuation { c in q.async { c.resume(returning: Result { try work() }) } }
     }
 
@@ -149,13 +172,13 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
         return n == 0 ? "No dev servers" : "\(n) dev server\(n == 1 ? "" : "s") · \(Format.memory(memory))"
     }
 
-    var groups: [ListenerGroup] { ListenerGroup.make(visibleRows) }
+    var listed: [ListenerGroup] { ListenerGroup.make(visibleRows) }
 
-    /// Hidden while something uses the port again.
+    /// Hidden while something uses the port again. Servers of a group are started from the group.
     var recentlyStopped: [Stopped] {
         let q = search.trimmingCharacters(in: .whitespaces)
         return stopped.filter { s in
-            !rows.contains { $0.port == s.listener.port }
+            !rows.contains { $0.port == s.listener.port } && !serverGroups.contains { $0.servers.contains { $0.matches(s.listener) } }
                 && (q.isEmpty || String(s.listener.port).hasPrefix(q) || s.listener.title.localizedCaseInsensitiveContains(q))
         }
     }
@@ -223,7 +246,7 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
 
     // MARK: stopping
 
-    var busy: Bool { if case .working = card { return true }; return false }
+    var busy: Bool { switch card { case .working, .progress: return true; default: return busyGroup != nil } }
 
     func askStop(_ l: Listener) {
         let s = stopper
@@ -327,8 +350,7 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
             else if !stubborn.isEmpty { card = force ? .problem("Some servers could not be killed.") : .force(stubborn) }
             else {
                 let left = freed.contains { $0.watcher.map { ProcessReader.isAlive($0.process.identity) } == true }
-                card = .success("Stopped \(name). Free: " + freed.map { String($0.listener.port) }.joined(separator: ", ")
-                                + (left ? "\nTheir watchers are still running and may start them again." : ""))
+                card = .success(Self.allStopped(name, freed.map(\.listener)) + (left ? "\nTheir watchers are still running and may start them again." : ""))
             }
             await watch(freed)
         }
@@ -404,6 +426,25 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
         Task { await start(list) }
     }
 
+    /// Stops what is left of the old commands, exactly as shown in the question, then starts the servers.
+    func startAgain(stopping list: [Leftover]) {
+        let s = stopper, q = workQueue
+        card = .working("Stopping what is left…")
+        Task {
+            var problems: [String] = []
+            for l in list {
+                let port = l.server.listener.port
+                switch await background(q, { try s.stopWatcher(l.process, port: port) }) {
+                case .failure(StopError.changed): break // ended by itself meanwhile
+                case .failure(let e): problems.append("\(l.server.listener.title): \(e.localizedDescription)")
+                case .success: break // the start checks again that it is gone and the port is free
+                }
+            }
+            guard problems.isEmpty else { await refresh(); card = .problem(problems.joined(separator: "\n")); return }
+            await start(list.map(\.server))
+        }
+    }
+
     private func start(_ list: [Stopped]) async {
         let sc = scanner, q = workQueue
         let results = await withTaskGroup(of: (Int, Result<Launch.Outcome, Error>).self) { g in
@@ -413,18 +454,28 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
             return out.sorted { $0.0 < $1.0 }
         }
         await refresh()
-        var running: [String] = [], problems: [String] = []
+        var running: [Listener] = [], problems: [String] = [], leftovers: [Leftover] = []
         for (i, r) in results {
             let l = list[i].listener
             switch r {
-            case .success(.running): running.append("\(l.title) on port \(l.port)"); stopped.removeAll { $0.listener.port == l.port }
+            case .success(.running): running.append(l); stopped.removeAll { $0.listener.port == l.port }
             case .success(.waiting): problems.append("\(l.title) was started, but port \(l.port) isn't open yet. It may still be building.")
+            case .success(.otherPort(let p)): problems.append("\(l.title) opened port \(p) instead of \(l.port).")
             case .success(.ended(let out)): problems.append("\(l.title) ended right after the start." + (out.isEmpty ? "" : "\n" + out))
+            case .failure(StopError.leftover(_, let w)): leftovers.append(Leftover(server: list[i], process: w))
             case .failure(let e): problems.append("\(l.title): \(e.localizedDescription)")
             }
         }
-        card = problems.isEmpty ? .success("Running again: " + running.joined(separator: ", ")) : .problem(problems.joined(separator: "\n"))
+        if !running.isEmpty, !(problems.isEmpty && leftovers.isEmpty) { problems.append(running.count == 1 ? "\(running[0].title) is running again." : "The other \(running.count) servers are running again.") }
+        if !leftovers.isEmpty { card = .leftovers(leftovers, message: problems.joined(separator: "\n")); return }
+        card = problems.isEmpty ? .success(Self.runningAgain(running)) : .problem(problems.joined(separator: "\n"))
     }
+
+    static func runningAgain(_ l: [Listener]) -> String {
+        l.count == 1 ? "\(l[0].title) is running again\nPort \(l[0].port)" : "\(l.count) servers are running again\n" + ports(l)
+    }
+    static func allStopped(_ name: String, _ l: [Listener]) -> String { "Stopped \(name)\n" + ports(l) + (l.count == 1 ? " is free" : " are free") }
+    private static func ports(_ l: [Listener]) -> String { list(l.map(\.port).sorted()) }
 
     private func describe(_ l: [Listener]) -> String { l.map { "\($0.title) (\($0.process.name), PID \($0.pid))" }.joined(separator: " and ") }
 }

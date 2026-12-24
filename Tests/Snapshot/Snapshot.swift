@@ -62,7 +62,10 @@ import SwiftUI
             return Stopped(listener: x, launch: Launch(sample: command, folder: x.folder ?? "/", port: port))
         }
         let old = [stopped(4000, "blog", ["npm", "run", "dev"]), stopped(8080, "docs-site", ["hugo", "server", "--port", "8080"])]
-        try shot("readme", readme) { $0.stopped = [old[0]] }
+        func part(_ port: Int, _ name: String, _ folder: String) -> GroupServer { GroupServer(port: port, name: name, folder: NSHomeDirectory() + "/Projects/" + folder, command: "npm run dev") }
+        let groups = [ServerGroup(name: "Shop", servers: [part(3000, "web", "shop/apps/web"), part(3001, "api", "shop/apps/api")]),
+                      ServerGroup(name: "Travel site", servers: [part(3100, "web", "travel/web"), part(3101, "api", "travel/api"), part(3102, "maps", "travel/maps")])]
+        try shot("readme", readme) { $0.stopped = [old[0]]; $0.serverGroups = groups }
         // The scenes of the demo in the README, put together by demo.py
         let demoRows = [readme[0], readme[1], readme[2], readme[5]]
         let npm = l(1, 4200, "node", nil, up: 7200, args: ["node", "/Users/me/Projects/shop/node_modules/.bin/nodemon", "server.js"])
@@ -75,7 +78,7 @@ import SwiftUI
         try shot("demo3", demoRows) { $0.card = .working("Stopping shop / web…") }
         try shot("demo4", Array(demoRows.dropFirst())) { $0.stopped = [ended]; $0.card = .success("Stopped shop / web and nodemon. Port 3000 is free.") }
         try shot("demo5", Array(demoRows.dropFirst())) { $0.stopped = [ended]; $0.card = .working("Starting shop / web…") }
-        try shot("demo6", [again] + demoRows.dropFirst()) { $0.card = .success("Running again: shop / web on port 3000") }
+        try shot("demo6", [again] + demoRows.dropFirst()) { $0.card = .success(AppModel.runningAgain([again])) }
         try shot("stopped", Array(readme.prefix(2))) { $0.stopped = old }
         try shot("allstopped", []) { $0.stopped = old }
         try shot("restart", Array(readme.prefix(2))) {
@@ -86,16 +89,23 @@ import SwiftUI
         try shot("details", [web]) { $0.expanded = [web.id]; $0.card = .confirm(plan) }
         try shot("database", [rows[5]]) { $0.card = .confirmDatabase(StopPlan(listener: rows[5], ancestors: [], otherPorts: [], neighbours: [])) }
         try shot("watcher", [web]) { $0.card = .watcher(message: "Port 3000 was taken again by shop / web (node, PID 4300). node (PID 4200) restarted it.", Watcher(process: web.process, willStop: [web.process, rows[1].process]), port: 3000) }
+        let left = l(1, 4200, "node", nil, up: 7200, args: ["node", "--watch-path=./src", "-r", "ts-node/register", "./src/server.ts"]).process
+        try shot("leftover", Array(rows.dropFirst())) {
+            let s = Stopped(listener: web, launch: Launch(sample: ["npm", "run", "dev"], folder: "/", port: 3000))
+            $0.stopped = [s]; $0.card = .leftovers([Leftover(server: s, process: Watcher(process: left, willStop: [left]))], message: "")
+        }
         let c = Origin(tool: .claude, sessionClosed: false)
         func svc(_ port: Int, _ name: String, _ dir: String, _ branch: String) -> Listener { l(port, Int32(port), "node", p(name, dir, branch), up: 60, .dev, c, ["::"]) }
         let seven = [svc(3000, "garden-shop-website", "garden-shop-website", "fix/long-plant-names-on-cards"), svc(3001, "shared-photo-server", "shared-photo-server", "dev"), rows[5],
-            svc(8001, "seed-catalog", "garden-parts-seed-catalog", "test"), svc(8002, "garden-parts-local-weather-report", "garden-parts-local-weather-report", "test"),
-            svc(8003, "starter-kit", "garden-parts-watering-planner", "test"), svc(8080, "garden-door", "garden-parts-garden-door", "feature/new-calendar-layout")]
+            svc(7001, "seed-catalog", "garden-parts-seed-catalog", "test"), svc(7002, "garden-parts-local-weather-report", "garden-parts-local-weather-report", "test"),
+            svc(7003, "starter-kit", "garden-parts-watering-planner", "test"), svc(7080, "garden-door", "garden-parts-garden-door", "feature/new-calendar-layout")]
         try shot("seven", seven)
+        try shot("allrunning", seven) { $0.card = .success(AppModel.runningAgain(seven)) }
+        try shot("allkilled", [rows[5]]) { $0.card = .success(AppModel.allStopped("all dev servers", seven)) }
         try shot("misleading", [seven[5]]) { $0.card = .confirm(StopPlan(listener: seven[5], ancestors: [], otherPorts: [], neighbours: [])) }
-        let nm = l(8001, 5961, "node", nil, up: 60, args: ["node", "/Users/me/Side Projects/garden-parts-seed-catalog/node_modules/.bin/nodemon", "./src/server.ts", "--watch", "src", "--ext", "ts,json"]).process
+        let nm = l(7001, 5961, "node", nil, up: 60, args: ["node", "/Users/me/Side Projects/garden-parts-seed-catalog/node_modules/.bin/nodemon", "./src/server.ts", "--watch", "src", "--ext", "ts,json"]).process
         let w = Watcher(process: nm, willStop: [nm])
-        try shot("nodemon", seven) { $0.card = .watcher(message: "seed-catalog is stopped and port 8001 is free. But \(w.name) (PID 5961) is still running and may start it again.", w, port: 8001) }
+        try shot("nodemon", seven) { $0.card = .watcher(message: "seed-catalog is stopped and port 7001 is free. But \(w.name) (PID 5961) is still running and may start it again.", w, port: 7001) }
         let many = seven.filter { $0.kind == .dev }.enumerated().map { i, s in
             let n = l(1, Int32(5000 + i), "node", nil, up: 60, args: ["node", "/x/node_modules/.bin/nodemon", "a.ts"]).process
             return StopPlan(listener: s, ancestors: [], otherPorts: [], neighbours: [], watcher: i > 1 ? Watcher(process: n, willStop: [n, s.process]) : nil)
@@ -110,8 +120,42 @@ import SwiftUI
         try shot("copied", Array(seven.prefix(2))) { $0.toast = ("Copied 3002", true) }
         try shot("badport", Array(seven.prefix(2))) { $0.freeStart = "99999"; $0.toast = ("Not a valid port", false) }
         let nine = Array(seven.prefix(2)) + [svc(3005, "garden-planner-dashboard", "my-planner", "feature/new-calendar-layout")] + seven[2...5]
-            + [svc(8004, "plant-diary", "garden-parts-plant-diary", "feature/new-calendar-layout"), seven[6]]
+            + [svc(7004, "plant-diary", "garden-parts-plant-diary", "feature/new-calendar-layout"), seven[6]]
         try shot("nine", nine)
+        // Groups
+        func server(_ l: Listener, _ name: String, _ command: String = "npm run start:dev") -> GroupServer { GroupServer(port: l.port, name: name, folder: l.folder!, command: command) }
+        func off(_ port: Int, _ name: String, _ folder: String, _ command: String = "npm run start:dev") -> GroupServer { GroupServer(port: port, name: name, folder: NSHomeDirectory() + "/Projects/" + folder, command: command) }
+        let shared = server(nine[1], "photo-server")
+        let garden = ServerGroup(name: "Garden", servers: [server(nine[0], "web", "npm run dev"), shared, server(nine[2], "planner", "npm run dev"), server(nine[4], "seed-catalog"), server(nine[5], "weather-report"), server(nine[6], "watering-planner"), server(nine[7], "plant-diary"), server(nine[8], "garden-door")])
+        let kitchen = ServerGroup(name: "Kitchen", servers: [off(3010, "web", "kitchen-recipe-website", "npm run dev"), shared, off(7101, "seed-catalog", "kitchen-parts-recipe-search"), off(7102, "weather-report", "kitchen-parts-timer-sounds"), off(7103, "watering-planner", "kitchen-parts-shopping-lists"), off(7104, "plant-diary", "kitchen-parts-meal-plans"), off(7180, "garden-door", "kitchen-parts-web-entry")])
+        let demoGroup = ServerGroup(name: "Demo", servers: [off(4100, "landing", "landing"), off(4101, "docs", "docs")])
+        func stops(_ g: ServerGroup, _ from: String) -> [(from: String, server: GroupServer, plan: StopPlan)] {
+            g.servers.compactMap { s in nine.first(where: s.matches).map { (from, s, StopPlan(listener: $0, ancestors: [], otherPorts: [], neighbours: [])) } }
+        }
+        try shot("g-list", nine) { $0.serverGroups = [garden, kitchen] }
+        try shot("g-none", Array(nine.prefix(3))) { _ in }
+        try shot("g-partly", Array(nine.prefix(4))) { $0.serverGroups = [garden, kitchen, demoGroup] }
+        try shot("g-off", []) { $0.serverGroups = [garden, kitchen] }
+        try shot("g-many", nine) { m in m.serverGroups = [garden, kitchen, demoGroup] + (1...3).map { ServerGroup(name: "A group with quite a long name \($0)", servers: demoGroup.servers) } }
+        let change = GroupChange(group: kitchen, starts: kitchen.servers.filter { $0.port != 3001 }, stops: stops(garden, "Garden").filter { $0.server.port != 3001 }, kept: [shared])
+        try shot("g-switch", nine) { $0.serverGroups = [garden, kitchen]; $0.card = .group(change) }
+        var three = change; three.stops[6 - 1].from = "Demo"; three.blocked = [(kitchen.servers[0], "portfolio")]
+        try shot("g-switch3", nine) { $0.serverGroups = [garden, kitchen, demoGroup]; $0.card = .group(three) }
+        try shot("g-stop", nine) { $0.serverGroups = [garden, kitchen]; $0.card = .group(GroupChange(group: garden, stops: stops(garden, "Garden"))) }
+        try shot("g-progress", Array(nine.prefix(4))) { m in m.serverGroups = [garden, kitchen]; m.busyGroup = kitchen.id
+            m.card = .progress(GroupProgress(title: "Switching to Kitchen", text: "", lines: kitchen.servers.enumerated().map { ($1, $1.port == 3001 ? .kept : $0 < 3 ? .ready : $0 == 5 ? .failed : .busy) })) }
+        try shot("g-problem", Array(nine.prefix(4))) { $0.serverGroups = [garden, kitchen]
+            $0.card = .groupProblem(kitchen, [GroupFailure(server: kitchen.servers[3], text: "Ended right after the start:", output: "Error: connect ECONNREFUSED 127.0.0.1:5432\n    at TCPConnectWrap.afterConnect\nnpm error Lifecycle script `start:dev` failed"),
+                                          GroupFailure(server: kitchen.servers[0], text: "Port 3010 is used by portfolio. It was left alone.", output: "")]) }
+        try shot("g-done", nine) { $0.serverGroups = [garden, kitchen]; $0.card = .success("Kitchen is running\nPorts 3001, 3010, 7101, 7102, 7103, 7104, 7180") }
+        func pick(_ s: GroupServer, port: Int? = nil) -> ProjectSuggestion { ProjectSuggestion(folder: s.folder, name: s.name, command: s.command, port: port ?? s.port, source: "its .env file", fixedPort: false) }
+        let projects = (kitchen.servers + garden.servers.filter { $0.port != 3001 }).map { pick($0) } + [ProjectSuggestion(folder: "/x/prototype", name: "prototype", command: "npm run dev", port: nil, source: nil, fixedPort: false)]
+        let chosen = kitchen.servers.map { GroupDraft.Server($0, note: $0.port == 3010 ? "3000 is used by Garden" : nil) }
+        let root = NSHomeDirectory() + "/Projects"
+        try shot("g-new", nine) { $0.serverGroups = [garden]; $0.draft = GroupDraft(name: "Kitchen", servers: chosen, root: root, projects: projects) }
+        try shot("g-empty", []) { $0.draft = GroupDraft() }
+        try shot("g-edit", nine) { $0.serverGroups = [garden, kitchen]; $0.draft = GroupDraft(original: kitchen.id, name: "Kitchen", servers: chosen, picking: false, root: root, open: chosen[2].id) }
+        try shot("g-error", nine) { $0.serverGroups = [garden, kitchen]; $0.draft = GroupDraft(original: kitchen.id, name: "Kitchen", servers: Array(chosen.prefix(2)), picking: false, root: root, error: "seed-catalog: Enter its port.", confirmDelete: true) }
         try shot("many", nine + nine.map { var x = $0; x.port += 100; return x })
         try shot("scrolled", nine + nine.map { var x = $0; x.port += 100; return x })
         try shot("opened", Array(seven.prefix(2))) { $0.expanded = [seven[0].id] }

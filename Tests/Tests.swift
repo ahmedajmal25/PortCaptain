@@ -268,12 +268,88 @@ final class Signals: @unchecked Sendable { var sent: [Int32] = [] }
         #expect(Stopper.refusal(try #require(ProcessReader.summary(getppid()))) != nil)
     }
     @Test(arguments: [(["node", "/a b/node_modules/.bin/nodemon", "./src/server.ts"], "nodemon"), (["node", "/x/nodemon/bin/nodemon.js"], "nodemon"),
-                      (["node", "--watch", "s.js"], "node --watch"), (["node", "/x/.bin/tsx", "watch", "s.ts"], "tsx watch"), (["node", "supervisor.js"], "node")])
+                      (["node", "--watch", "s.js"], "node --watch"), (["node", "--watch-path=./src", "s.js"], "node --watch-path"), (["node", "--watch-path", "src", "s.js"], "node --watch-path"), (["node", "/x/.bin/tsx", "watch", "s.ts"], "tsx watch"), (["node", "supervisor.js"], "node")])
     func namesWatchers(_ args: [String], _ name: String) { #expect(Watcher(process: proc(9, "/x/node", args), willStop: []).name == name) }
     @Test func parentsStopAtTheSession() {
         let chain = [proc(9, "/x/node", ["node", "nodemon"]), proc(8, "/bin/zsh", ["-zsh"]), proc(7, "/x/sh", ["sh", "y"])]
         #expect(Stopper.ownParents(chain).map(\.pid) == [9])
         #expect(Stopper.isKnownWatcher(proc(9, "/x/node", ["node", "/p/node_modules/.bin/nodemon", "a.js"])))
+        #expect(Stopper.isKnownWatcher(proc(9, "/x/node", ["node", "--watch-path=./src", "-r", "ts-node/register", "./src/server.ts"])))
+        #expect(!Stopper.isKnownWatcher(proc(9, "/x/node", ["node", "server.js", "--watchful"])))
         #expect(!Stopper.isKnownWatcher(proc(9, "/x/node", ["node", "server.js"])))
+    }
+}
+
+@Suite struct GroupTests {
+    @Test func splitsCommandsWithoutAShell() throws {
+        #expect(try CommandWords.split("npm run  dev -- --name 'a b' \"c d\" e\\ f ''") == ["npm", "run", "dev", "--", "--name", "a b", "c d", "e f", ""])
+        for bad in ["npm run dev && rm x", "a | b", "a; b", "echo $HOME", "echo `id`", "a > b", "echo \"$(id)\"", "a 'b", "a &"] {
+            #expect(throws: StopError.self, "\(bad)") { try CommandWords.split(bad) }
+        }
+        #expect(try CommandWords.split("echo '$x;'") == ["echo", "$x;"])
+        #expect(try CommandWords.split("URL=http://a?b=1&c=2 PW=a$b", plain: true) == ["URL=http://a?b=1&c=2", "PW=a$b"])
+        let words = ["A=it's $5; ok", "", "b c", "plain"]
+        #expect(try CommandWords.split(CommandWords.join(words), plain: true) == words)
+        #expect(CommandWords.isSetting("A_1=x") && !CommandWords.isSetting("--a=x") && !CommandWords.isSetting("1A=x"))
+    }
+    @Test func findsProjectsAndPorts() throws {
+        let t = TempDir()
+        func project(_ n: String, _ script: String, _ more: [String: String] = [:]) {
+            t.file("\(n)/package.json", #"{"name":"x","scripts":{"\#(n.hasSuffix("web") ? "dev" : "start:dev")":"\#(script)"}}"#)
+            for (f, c) in more { t.file("\(n)/\(f)", c) }
+        }
+        project("shop-api-one", "nodemon a.ts", [".env": "SECRET=5432\nXPORT=1111\n#PORT=2222\nPORT=9001\nDB_PORT=5432\n"])
+        project("shop-api-two", "nodemon a.ts", [".env": "export PORT = \"9002\"\n", ".env.local": "PORT=9102"])
+        project("shop-api-three", "nodemon a.ts"); project("shop-api-four", "nodemon a.ts")
+        project("web", "next dev"); project("admin-web", "next dev -p 3005", [".env": "PORT=1234", "pnpm-lock.yaml": ""])
+        t.dir("notes"); t.file("library/package.json", #"{"name":"l","scripts":{"build":"x"}}"#)
+        let found = Dictionary(uniqueKeysWithValues: ProjectFinder.projects(in: t.path).map { ($0.folderName, $0) })
+        #expect(found.count == 6 && found["notes"] == nil && found["library"] == nil)
+        #expect(found["shop-api-one"]?.port == 9001 && found["shop-api-one"]?.name == "one" && found["shop-api-one"]?.command == "npm run start:dev")
+        #expect(found["shop-api-two"]?.port == 9102 && found["shop-api-three"]?.port == nil)
+        #expect(found["web"]?.port == 3000 && found["web"]?.fixedPort == false)
+        #expect(found["admin-web"]?.port == 3005 && found["admin-web"]?.fixedPort == true && found["admin-web"]?.command == "pnpm run dev")
+    }
+    @Test func buildsTheStart() throws {
+        let t = TempDir(); t.dir("p")
+        let s = GroupServer(port: 4100, name: "p", folder: t.path + "/p", command: "MODE=x sh run.sh 'a b'", settings: ["PORT_NAME=y z"])
+        let l = try s.launch(environment: ["PATH=/nowhere:/bin", "PORT=1", "KEEP=1"])
+        #expect(l.path == "/bin/sh" && l.args == ["sh", "run.sh", "a b"] && l.folder == t.path + "/p" && l.port == 4100)
+        #expect(Set(l.environment) == ["PATH=/nowhere:/bin", "PORT=4100", "KEEP=1", "MODE=x", "PORT_NAME=y z"])
+        #expect(throws: StopError.self) { try GroupServer(port: 1, name: "", folder: t.path, command: "no-such-program").launch(environment: ["PATH=/bin"]) }
+    }
+    @Test func showsTheReasonOfACrash() {
+        let trace = (1...12).map { "    at Module.x (node:internal:\($0))\n" }.joined()
+        let out = Launch.readable("> dev\n\u{1B}[31mnode:internal/loader:1\u{1B}[0m\n  throw err;\n  ^\n\nError: Cannot find module 'x'\n\(trace) {\n  code: 'MODULE_NOT_FOUND'\n}\n\nNode.js v24\n")
+        #expect(out.contains("Error: Cannot find module 'x'") && !out.contains("at Module") && !out.contains("\u{1B}"))
+    }
+    @Test func matchesFolderAndPort() {
+        let s = GroupServer(port: 3000, name: "a", folder: "/x/shop", command: "a")
+        func l(_ port: Int, _ folder: String, _ kind: Kind = .dev) -> Listener { Listener(port: port, process: proc(5, "/x/node"), addresses: [], kind: kind, folder: folder, origin: .unknown, workers: [], conflict: false) }
+        #expect(s.matches(l(3000, "/x/shop")) && s.matches(l(3000, "/x/shop/apps/web")))
+        #expect(!s.matches(l(3001, "/x/shop")) && !s.matches(l(3000, "/x/shop-two")) && !s.matches(l(3000, "/x/shop", .database)))
+    }
+    @Test func readsTheShellEnvironment() {
+        #expect(LoginShell.parse("Welcome A=1\n\(LoginShell.mark)PATH=/a:/b\0X=1\n2\0CLAUDECODE=1\0PWD=/x\0") == ["PATH=/a:/b", "X=1\n2"])
+        #expect(LoginShell.parse("PATH=/a\0") == nil && LoginShell.parse(LoginShell.mark + "X=1\0") == nil)
+    }
+    @Test func ownFilesAreClosedToOtherAccounts() throws {
+        let t = TempDir(), folder = t.dir("PortCaptain"), file = URL(fileURLWithPath: folder + "/origins.json")
+        func mode(_ p: String) throws -> Int? { try FileManager.default.attributesOfItem(atPath: p)[.posixPermissions] as? Int }
+        chmod(folder, 0o755)
+        OriginStore(file: file).merge([OriginRecord(process: id(5), tool: .terminal, session: nil)], isAlive: { _ in true })
+        #expect(try mode(folder) == 0o700 && mode(file.path) == 0o600)
+    }
+    @Test func savesPrivatelyAndKeepsUnreadableFiles() throws {
+        let t = TempDir(), file = URL(fileURLWithPath: t.path + "/a/groups.json"), store = GroupStore(file: file)
+        #expect(try store.load().isEmpty)
+        let g = ServerGroup(name: "Kitchen", servers: [GroupServer(port: 1, name: "n", folder: "/f", command: "c", settings: ["K=v"])])
+        try store.save([]); try store.save([g])
+        #expect(try store.load() == [g])
+        #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
+        try "{broken".write(to: file, atomically: true, encoding: .utf8)
+        #expect(throws: StopError.self) { try store.load() }
+        let files = try FileManager.default.contentsOfDirectory(atPath: t.path + "/a")
+        #expect(files.count == 1 && files[0].contains("unreadable"))
     }
 }

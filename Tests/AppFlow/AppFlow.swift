@@ -9,7 +9,7 @@ import PortCore
         var servers: [Process] = []
         func stopLeftovers() { servers.forEach { if $0.isRunning { kill($0.processIdentifier, SIGKILL) } } }
         var ports: [Int] = [], next = 48_200
-        while ports.count < 9 { let p = PortProbe.nextFree(from: next, occupied: [])!; ports.append(p); next = p + 1 }
+        while ports.count < 10 { let p = PortProbe.nextFree(from: next, occupied: [])!; ports.append(p); next = p + 1 }
         func start(_ project: String, _ port: Int, ignoreTerm: Bool = false) throws {
             let d = dir + "/" + project
             try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
@@ -57,19 +57,30 @@ import PortCore
         }
         try command("cd ../flow-npm && FLOW_MARK='secret value' npm run dev", in: dir + "/flow-two")
         try command("node s.js \(ports[7]) x & node s.js \(ports[8]) y & wait", in: dir + "/flow-two")
+        // Outlives its server without any sign of being a watcher
+        try FileManager.default.createDirectory(atPath: dir + "/flow-left", withIntermediateDirectories: true)
+        try #"{"name":"flow-left"}"#.write(toFile: dir + "/flow-left/package.json", atomically: true, encoding: .utf8)
+        try echo.write(toFile: dir + "/flow-left/s.js", atomically: true, encoding: .utf8)
+        try "require('child_process').spawn(process.execPath,['s.js',process.argv[2],'z']);setInterval(()=>{},1e3)".write(toFile: dir + "/flow-left/keep.js", atomically: true, encoding: .utf8)
+        try command("exec node keep.js \(ports[9])", in: dir + "/flow-left")
+        let keeper = servers.last!
         func body(_ port: Int) async -> String? {
             guard let (d, _) = try? await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)")!) else { return nil }
             return String(decoding: d, as: UTF8.self)
         }
 
-        let m = AppModel()
+        // Not the user's own groups
+        let m = AppModel(groupStore: GroupStore(file: URL(fileURLWithPath: dir + "/groups.json")))
         var failed = false
         func check(_ name: String, _ ok: Bool) {
             print((ok ? "PASS  " : "FAIL  ") + name + (ok ? "" : "  card: \(String(describing: m.card))"))
             if !ok { failed = true }
         }
         func finish() -> Never {
-            for p in ports[6...] { if let r = m.rows.first(where: { $0.port == p }), r.folder?.contains("/portcaptain-flow-") == true { kill(r.pid, SIGKILL) } }
+            for p in ports[6...] { if let r = m.rows.first(where: { $0.port == p }), r.folder?.contains("/portcaptain-flow-") == true {
+                // Started again by the app: it has its own session, so its parent ends with it.
+                if getsid(r.pid) != getsid(0), getpgid(r.pid) == getsid(r.pid) { kill(-getpgid(r.pid), SIGKILL) } else { kill(r.pid, SIGKILL) }
+            } }
             stopLeftovers(); exit(failed ? 1 : 0)
         }
         func until(_ seconds: Double = 8, _ done: () -> Bool) async -> Bool {
@@ -99,7 +110,7 @@ import PortCore
         check("a killed server appears in Recently stopped", gone && PortProbe.test(ports[6]) == .free)
         guard gone else { finish() }
         m.startAgain(m.recentlyStopped)
-        let again = await until(20) { if case .success(let s) = m.card { return s.hasPrefix("Running again") }; return false }
+        let again = await until(20) { if case .success(let s) = m.card { return s.contains("running again") }; return false }
         let after = await body(ports[6])
         check("Start again restores command, folder and setting", again && after == before && m.recentlyStopped.isEmpty)
         let first = row(ports[6])
@@ -110,7 +121,7 @@ import PortCore
         guard case .confirmRestart(let rp)? = m.card else { check("Restart asks first", false); finish() }
         check("Restart asks first", row(ports[6])?.pid == first?.pid)
         m.restart(rp)
-        let restarted = await until(20) { if case .success(let s) = m.card { return s.hasPrefix("Running again") }; return false }
+        let restarted = await until(20) { if case .success(let s) = m.card { return s.contains("running again") }; return false }
         let third = await body(ports[6])
         check("Restart replaces the process, same server", restarted && third == before && row(ports[6])?.pid != first?.pid)
 
@@ -119,7 +130,7 @@ import PortCore
         m.card = nil; m.askRestart(row(ports[7])!)
         _ = await until { m.card != nil }
         if case .confirmRestart(let tp)? = m.card { m.restart(tp) }
-        let two = await until(20) { if case .success(let s) = m.card { return s.hasPrefix("Running again") }; return false }
+        let two = await until(20) { if case .success(let s) = m.card { return s.contains("running again") }; return false }
         check("Restart leaves the neighbour alone", two && sibling != nil && row(ports[8])?.process.identity == sibling && m.rows.filter { $0.port == ports[8] }.count == 1)
 
         // A port taken by someone else is left alone.
@@ -129,7 +140,23 @@ import PortCore
         check("Start again refuses a port in use", refused && still == before)
         m.card = nil
 
-        m.askStop(m.groups.first { $0.listeners.contains { $0.port == ports[0] } }!)
+        // Part of the old command still runs: ask, then replace it.
+        m.askStop(row(ports[9])!)
+        _ = await until { m.card != nil }
+        guard case .confirm(let lp)? = m.card else { check("Kill asks first (leftover)", false); finish() }
+        m.stop(lp, .term)
+        _ = await until { m.recentlyStopped.contains { $0.listener.port == ports[9] } }
+        m.startAgain(m.recentlyStopped.filter { $0.listener.port == ports[9] })
+        let asked = await until(12) { if case .leftovers = m.card { return true }; return false }
+        guard case .leftovers(let left, _)? = m.card else { check("Start again asks about a leftover", false); finish() }
+        check("Start again asks about a leftover and stops nothing yet", asked && left.flatMap(\.process.willStop).map(\.pid) == [keeper.processIdentifier] && keeper.isRunning)
+        m.startAgain(stopping: left)
+        let replaced = await until(20) { if case .success(let s) = m.card { return s.contains("running again") }; return false }
+        let leftBody = await body(ports[9])
+        check("the leftover is replaced by one new copy", replaced && !keeper.isRunning && leftBody?.contains("|\(hidden)|z|") == true && m.rows.filter { $0.port == ports[9] }.count == 1)
+        m.card = nil
+
+        m.askStop(m.listed.first { $0.listeners.contains { $0.port == ports[0] } }!)
         _ = await until { m.card != nil }
         guard case .confirmGroup(_, let name, let plans)? = m.card else { check("Stop project lists its servers", false); finish() }
         check("Stop project lists exactly its two servers", Set(plans.map(\.listener.port)) == Set(ports[0...1]) && servers[0].isRunning)

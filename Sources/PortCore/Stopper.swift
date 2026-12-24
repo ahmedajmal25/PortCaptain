@@ -7,8 +7,10 @@ public enum StopError: LocalizedError {
     /// The process or port is no longer what was shown
     case changed(String)
     case failed(String)
+    /// Not started again, because this part of the old command still runs. It may be stopped first.
+    case leftover(String, Watcher)
     public var errorDescription: String? {
-        switch self { case .refused(let m), .changed(let m), .failed(let m): return m }
+        switch self { case .refused(let m), .changed(let m), .failed(let m), .leftover(let m, _): return m }
     }
 }
 
@@ -34,6 +36,11 @@ public struct Watcher: Sendable {
 
     static let tools: Set<String> = ["nodemon", "ts-node-dev", "tsnd", "watchexec", "cargo-watch", "entr", "air", "reflex", "pm2"]
 
+    /// Options that make a program watch files and start its server again, such as "--watch-path=./src"
+    static func option(_ args: [String]) -> String? {
+        args.lazy.map { String($0.prefix { $0 != "=" }) }.first { ["--watch", "--watch-path", "--reload"].contains($0) }
+    }
+
     /// The tool a person would recognise: "nodemon" instead of the "node" that runs it.
     public var name: String {
         let words = process.args.prefix(3).map { w -> String in
@@ -43,8 +50,7 @@ public struct Watcher: Sendable {
         if let tool = words.first(where: Self.tools.contains) { return tool }
         if process.command.hasPrefix("PM2 ") { return "pm2" }
         if words.contains("tsx"), process.args.contains("watch") { return "tsx watch" }
-        if process.args.contains(where: { $0 == "--watch" || $0.hasPrefix("--watch=") }) { return process.name + " --watch" }
-        if process.args.contains("--reload") { return process.name + " --reload" }
+        if let option = Self.option(process.args) { return process.name + " " + option }
         // A script restarting its server in a loop: "bash run.sh"
         if words.count > 1, SessionClassifier.shells.contains(process.name), !words[1].hasPrefix("-") { return process.name + " " + words[1] }
         return process.name
@@ -216,7 +222,7 @@ public final class Stopper: Sendable {
         guard !new.isEmpty else { return nil }
         let old = Set(Self.ownParents(plan.ancestors).map(\.identity))
         let common = new.lazy.flatMap { ProcessReader.ancestors(of: $0.pid) }.first { old.contains($0.identity) }
-        return Retake(listeners: new, watcher: common.flatMap(makeWatcher))
+        return Retake(listeners: new, watcher: common.flatMap(Self.makeWatcher))
     }
 
     /// Parents up to, but not including, the session or shell the user works in.
@@ -226,19 +232,26 @@ public final class Stopper: Sendable {
         let names: Set<String> = ["nodemon", "nodemon.js", "ts-node-dev", "tsnd", "watchexec", "cargo-watch", "entr", "air", "reflex", "pm2"]
         let words = p.args.map { ($0 as NSString).lastPathComponent }
         return words.prefix(3).contains(where: names.contains) || names.contains(p.name)
-            || p.args.contains { $0 == "--watch" || $0.hasPrefix("--watch=") || $0 == "--reload" }
+            || Watcher.option(p.args) != nil
             || (words.contains("tsx") && words.contains("watch")) || p.command.hasPrefix("PM2 ")
     }
 
     private func runningWatcher(_ ancestors: [ProcessSummary]) -> Watcher? {
-        Self.ownParents(ancestors).first { Self.isKnownWatcher($0) && ProcessReader.isAlive($0.identity) }.flatMap(makeWatcher)
+        Self.ownParents(ancestors).first { Self.isKnownWatcher($0) && ProcessReader.isAlive($0.identity) }.flatMap(Self.makeWatcher)
     }
 
-    private func makeWatcher(_ p: ProcessSummary) -> Watcher? {
+    static func makeWatcher(_ p: ProcessSummary) -> Watcher? {
         let all = [p] + ProcessReader.descendants(of: p.pid)
         // Never offer to stop something that has a session or a database below it.
-        guard all.allSatisfy({ Self.refusal($0) == nil && Classifier.databases[$0.name] == nil }) else { return nil }
+        guard all.allSatisfy({ refusal($0) == nil && Classifier.databases[$0.name] == nil }) else { return nil }
         return Watcher(process: p, willStop: all)
+    }
+
+    /// Stops something PortCaptain started earlier, with everything below it.
+    public func stopLeftover(_ id: ProcessIdentity, port: Int) throws {
+        guard let p = ProcessReader.summary(id.pid), p.identity == id else { return }
+        guard let w = Self.makeWatcher(p) else { throw StopError.refused("\(p.name) (PID \(p.pid)) can't be stopped from here.") }
+        _ = try stopWatcher(w, port: port)
     }
 
     /// Stops the server together with its watcher, if it has one. Used when many servers are stopped at once.

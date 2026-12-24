@@ -1,5 +1,14 @@
 import Foundation
 
+/// Folders for PortCaptain's own files, closed to other accounts on this Mac.
+enum PrivateFolder {
+    static func make(_ path: String) throws {
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        // One made by an earlier version may still be open to others.
+        if (path as NSString).lastPathComponent == "PortCaptain" { chmod(path, 0o700) }
+    }
+}
+
 /// Runs other programs. Arguments always go straight to the program; no shell is involved.
 public enum Exec {
     public struct Result: Sendable {

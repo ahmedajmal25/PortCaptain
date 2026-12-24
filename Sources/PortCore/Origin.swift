@@ -130,7 +130,7 @@ public final class OriginStore {
     public func merge(_ new: [OriginRecord], isAlive: (ProcessIdentity) -> Bool = ProcessReader.isAlive) {
         let before = load()
         if new.allSatisfy({ before[$0.process] == $0 }), before.keys.allSatisfy(isAlive) { return }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? PrivateFolder.make(file.deletingLastPathComponent().path)
         let lock = open(file.path + ".lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard lock >= 0 else { return }
         defer { close(lock) }
@@ -138,7 +138,7 @@ public final class OriginStore {
         var all = load()
         for r in new { all[r.process] = r }
         let list = all.values.filter { isAlive($0.process) }.sorted { $0.process.pid < $1.process.pid }
-        if let d = try? JSONEncoder().encode(list) { try? d.write(to: file, options: .atomic) }
+        if let d = try? JSONEncoder().encode(list) { try? d.write(to: file, options: .atomic); chmod(file.path, 0o600) }
     }
 
     /// Live parent beats memory; memory beats inherited markers.

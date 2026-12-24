@@ -101,6 +101,11 @@ def idle_watcher(p):
     w = start(["node", "--watch", "s.js", str(p)], d, p)
     code, out = kill(p, "y", "y"); check("idle watcher is named and stopped", code == 0 and "may start the server again" in out and w.wait(2) is not None, out)
 
+def path_watcher(p):
+    d = folder("path", {"package.json": '{"name":"path"}', "src/s.js": NODE})
+    w = start(["node", "--watch-path=./src", "./src/s.js", str(p)], d, p)
+    code, out = kill(p, "y", "y"); check("node --watch-path is named and stopped", code == 0 and f"node --watch-path (PID {w.pid})" in out and w.wait(2) is not None, out)
+
 def nodemon(p):
     d = folder("nm", {"package.json": '{"name":"nm"}', "s.js": NODE,
         "node_modules/.bin/nodemon": 'require("child_process").spawn(process.execPath,["s.js",process.argv[2]]);setInterval(()=>{},1e3)'})
@@ -148,14 +153,14 @@ try:
     src = os.path.join(TMP, "server.c"); SERVER = os.path.join(TMP, "server"); open(src, "w").write(C)
     subprocess.run(["cc", "-w", src, "-o", SERVER], check=True)
     ports, n = [], 47100
-    tests = [two_projects, stubborn, restarter, idle_watcher, nodemon, families, forked, origins, guarded]
+    tests = [two_projects, stubborn, restarter, idle_watcher, path_watcher, nodemon, families, forked, origins, guarded]
     while len(ports) < len(tests):
         if all(not answers(n + i) and not answers(n + i, socket.AF_INET6, "::1") for i in (0, 1)): ports.append(n)
         n += 10
     def run(t, p):
         try: t(p)
         except Exception as e: check(f"{t.__name__} ran", False, e)
-    with ThreadPoolExecutor(9) as ex: list(ex.map(run, tests, ports))
+    with ThreadPoolExecutor(10) as ex: list(ex.map(run, tests, ports))
 finally:
     for p in started:
         if p.poll() is None:

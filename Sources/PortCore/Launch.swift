@@ -59,6 +59,8 @@ public struct Launch: Sendable, CustomStringConvertible, CustomReflectable {
         case running
         /// Started, but nothing listens on the port yet
         case waiting
+        /// Started, but it listens on this port instead
+        case otherPort(Int)
         case ended(lastOutput: String)
     }
 
@@ -66,16 +68,20 @@ public struct Launch: Sendable, CustomStringConvertible, CustomReflectable {
     public var logFile: String { "\(Self.logFolder)/port-\(port).log" }
 
     /// Runs the same program with the same arguments, folder and environment, and waits for the port. Blocks.
-    public func start(scanner: PortScanner, timeout: TimeInterval = 20) throws -> Outcome {
+    public func start(scanner: PortScanner, timeout: TimeInterval = 20, started: (ProcessIdentity) -> Void = { _ in }) throws -> Outcome {
         // Wrappers such as npm need a moment to end after their server did.
         let patience = Date().addingTimeInterval(5)
         while ProcessReader.isAlive(process), Date() < patience { usleep(100_000) }
-        guard !ProcessReader.isAlive(process) else { throw StopError.changed("Not started: part of the old command is still running (PID \(process.pid)).") }
+        if let old = ProcessReader.summary(process.pid), old.identity == process {
+            let message = "Not started: part of the old command is still running (PID \(process.pid))."
+            throw Stopper.makeWatcher(old).map { StopError.leftover(message, $0) } ?? StopError.changed(message)
+        }
         guard try scanner.sockets(port: port).isEmpty, PortProbe.test(port) != .inUse else { throw StopError.changed("Not started: port \(port) is used by something else now.") }
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder), isFolder.boolValue else { throw StopError.failed("Not started: the folder \(Format.path(folder)) no longer exists.") }
 
         let pid = try spawn()
+        if let id = ProcessReader.identity(pid) { started(id) }
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
             let owners = Set(try scanner.sockets(port: port).map(\.pid))
@@ -85,11 +91,13 @@ public struct Launch: Sendable, CustomStringConvertible, CustomReflectable {
             if ProcessReader.identity(pid) == nil { return .ended(lastOutput: lastOutput()) }
             usleep(300_000)
         }
+        let others = Set(try scanner.sockets().filter { getsid($0.pid) == pid }.map(\.port)).filter { !(9229...9240).contains($0) }
+        if let p = others.min() { return .otherPort(p) }
         return .waiting
     }
 
     private func spawn() throws -> Int32 {
-        try FileManager.default.createDirectory(atPath: Self.logFolder, withIntermediateDirectories: true)
+        try PrivateFolder.make(Self.logFolder)
         var files: posix_spawn_file_actions_t?, attributes: posix_spawnattr_t?
         posix_spawn_file_actions_init(&files); posix_spawnattr_init(&attributes)
         defer { posix_spawn_file_actions_destroy(&files); posix_spawnattr_destroy(&attributes) }
@@ -112,9 +120,18 @@ public struct Launch: Sendable, CustomStringConvertible, CustomReflectable {
         return pid
     }
 
-    private func lastOutput() -> String {
+    /// The last lines without colors and stack traces: a crash prints the reason first and then many lines of "at …".
+    static func readable(_ output: String) -> String {
+        output.replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[A-Za-z]", with: "", options: .regularExpression)
+            .split(whereSeparator: \.isNewline).filter { l in
+                let t = l.trimmingCharacters(in: .whitespaces)
+                return !t.isEmpty && !t.hasPrefix("at ") && t != "^"
+            }.suffix(8).joined(separator: "\n")
+    }
+
+    public func lastOutput() -> String {
         guard let d = FileManager.default.contents(atPath: logFile) else { return "" }
-        return String(decoding: d.suffix(4000), as: UTF8.self).split(whereSeparator: \.isNewline).suffix(6).joined(separator: "\n")
+        return Self.readable(String(decoding: d.suffix(16_000), as: UTF8.self))
     }
 }
 

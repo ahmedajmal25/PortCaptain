@@ -1,4 +1,4 @@
-"""Puts the demo scenes from `make snapshots` together as docs/portcaptain-demo.gif. Needs Pillow: `make demo`"""
+"""Puts the demo scenes from `make snapshots` together as docs/demo-animation.gif. Needs Pillow: `make demo`"""
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
@@ -43,7 +43,7 @@ def click(scene, caption, at):
     still = base(scene, caption)
     for c in (0.3, 0.65, 1): frames.append(pointer(still, at, c)); times.append(70)
 
-START, STOP, KILL, PLAY = (430, 640), (765, 310), (797, 467), (762, 732)
+START, STOP, KILL, PLAY = (430, 680), (765, 355), (797, 467), (762, 778)
 busy, kill, free, again = "Port 3000 is busy. Who uses it?", "Stop it, together with nodemon", "Port 3000 is free", "Changed your mind? Start it again"
 hold(1, busy, START, 1700); move(1, busy, START, STOP); hold(1, busy, STOP, 250); click(1, busy, STOP)
 hold(2, kill, STOP, 1100); move(2, kill, STOP, KILL, 8); hold(2, kill, KILL, 500); click(2, kill, KILL)
