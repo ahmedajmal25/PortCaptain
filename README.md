@@ -14,7 +14,18 @@ A native macOS menu bar app and a command, `port`. For every dev server it shows
   <img src="docs/portcaptain-light.png" width="440" alt="The PortCaptain window: dev servers grouped by project, each with its port, uptime, branch, folder, the tool that started it, and memory use">
 </picture>
 
-## Download and install
+## Download
+
+**[Download PortCaptain.zip](https://github.com/ahmedajmal25/PortCaptain/releases/latest/download/PortCaptain.zip)** for Apple Silicon Macs with macOS 14 or later.
+
+1. Open the zip and move PortCaptain to your Applications folder.
+2. Open it. macOS says it can't check the app, because it isn't notarized by Apple (that needs a paid developer account). Close the message.
+3. Go to System Settings > Privacy & Security, scroll down and click **Open Anyway**. This is needed once per version.
+4. Click the plug icon in the menu bar.
+
+The `port` command is a [separate download](https://github.com/ahmedajmal25/PortCaptain/releases/latest). If you'd rather not trust a download, build both yourself:
+
+## Build it yourself
 
 Needs macOS 14 or later on Apple Silicon and the Command Line Tools (`xcode-select --install`). Xcode is not needed.
 
@@ -82,6 +93,7 @@ To remove PortCaptain, turn off "Launch at login", quit the app, and move these 
 
 - `make test`: unit tests
 - `make live-test` and `make app-test`: stop throwaway servers they start themselves in temp folders
+- `make dist`: the files for a release, in `build/dist`
 - `make snapshots`: pictures of the app in `build/snapshots`
 
 The Makefile calls `swiftc` directly and prefers the macOS 26 SDK, because the macOS 27 SDK needs a SwiftUI plugin that ships only with Xcode. Set another one with `make SDK=/path/to.sdk`.

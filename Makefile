@@ -11,7 +11,7 @@ BIN_DIR  ?= $(HOME)/.local/bin
 APP_DIR  ?= /Applications
 FW       := $(CLT)/Library/Developer/Frameworks
 
-.PHONY: all test live-test app-test snapshots install
+.PHONY: all test live-test app-test snapshots install dist
 all: build/port $(APP)
 
 # One shared module, linked into the app, the command and the tests.
@@ -23,10 +23,11 @@ build/port: build/libPortCore.a $(wildcard Sources/port/*.swift)
 	@$(SWIFTC) -O -module-name port -I build -L build -lPortCore Sources/port/*.swift -o $@
 	@codesign --force --sign - $@
 
-$(APP): build/libPortCore.a $(APP_SRC) Resources/Info.plist
-	@mkdir -p $(APP)/Contents/MacOS
+$(APP): build/libPortCore.a $(APP_SRC) Resources/Info.plist LICENSE
+	@mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	@$(SWIFTC) -O -module-name PortCaptain -I build -L build -lPortCore $(APP_SRC) -o $(APP)/Contents/MacOS/PortCaptain
 	cp Resources/Info.plist $(APP)/Contents/Info.plist
+	cp LICENSE $(APP)/Contents/Resources/LICENSE
 	@codesign --force --sign - $(APP)
 
 build/tests: build/libPortCore.a $(TEST_SRC)
@@ -55,6 +56,13 @@ build/apptest: build/libPortCore.a $(APP_SRC) Tests/AppFlow/AppFlow.swift
 
 app-test: build/apptest
 	./build/apptest
+
+# The files for a GitHub release, in build/dist
+dist: all
+	@mkdir -p build/dist
+	ditto -c -k --norsrc --noextattr --keepParent $(APP) build/dist/PortCaptain.zip
+	ditto -c -k --norsrc --noextattr build/port build/dist/port-command.zip
+	cd build/dist && shasum -a 256 PortCaptain.zip port-command.zip > SHA256SUMS.txt
 
 # Stops if a different "port" command exists, such as the one from MacPorts.
 install: all
