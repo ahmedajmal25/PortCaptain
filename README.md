@@ -2,17 +2,14 @@
 
 **Your coding tools leave servers running. See who started each one, and stop only the right one.**
 
+<img src="docs/demo.gif" width="440" alt="Demo: port 3000 is busy. PortCaptain shows the server that uses it, stops it together with nodemon, and starts it again with one click.">
+
 A native macOS menu bar app and a command, `port`. For every dev server it shows the project, folder, branch, uptime, memory and the tool that started it, such as an AI coding agent, Cursor, VS Code, Windsurf, Zed, JetBrains or a terminal.
 
 - **Careful:** right before a stop it checks that the process is still the one you saw. It never stops macOS, Docker itself, your editor, your terminal or a running agent session.
 - **Undo:** start a stopped server again with the same command, folder and settings.
 - **Handles nodemon:** stops the watcher too, so the server doesn't come straight back.
 - **Private:** no account, no network requests, no third-party code.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/portcaptain-dark.png">
-  <img src="docs/portcaptain-light.png" width="440" alt="The PortCaptain window: dev servers grouped by project, each with its port, uptime, branch, folder, the tool that started it, and memory use">
-</picture>
 
 ## Download
 
@@ -44,6 +41,11 @@ Launch at login: gear menu in the app.
 To remove PortCaptain, turn off "Launch at login", quit the app, and move these to the Trash: `/Applications/PortCaptain.app`, `~/.local/bin/port`, `~/Library/Application Support/PortCaptain` and `~/Library/Logs/PortCaptain`.
 
 ## App
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/portcaptain-dark.png">
+  <img src="docs/portcaptain-light.png" width="440" alt="The PortCaptain window: dev servers grouped by project, each with its port, uptime, branch, folder, the tool that started it, and memory use">
+</picture>
 
 - The stop button on a row stops that server. "Stop project" stops all servers of a project.
 - "Recently stopped" lists what you stopped here, with a button to start it again. "Restart" in an opened row does both.
@@ -93,6 +95,7 @@ To remove PortCaptain, turn off "Launch at login", quit the app, and move these 
 
 - `make test`: unit tests
 - `make live-test` and `make app-test`: stop throwaway servers they start themselves in temp folders
+- `make demo`: the animation above (needs Python with Pillow)
 - `make dist`: the files for a release, in `build/dist`
 - `make snapshots`: pictures of the app in `build/snapshots`
 

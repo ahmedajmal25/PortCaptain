@@ -63,6 +63,19 @@ import SwiftUI
         }
         let old = [stopped(4000, "blog", ["npm", "run", "dev"]), stopped(8080, "docs-site", ["hugo", "server", "--port", "8080"])]
         try shot("readme", readme) { $0.stopped = [old[0]] }
+        // The scenes of the demo in the README, put together by demo.py
+        let demoRows = [readme[0], readme[1], readme[2], readme[5]]
+        let npm = l(1, 4200, "node", nil, up: 7200, args: ["node", "/Users/me/Projects/shop/node_modules/.bin/nodemon", "server.js"])
+        var demoPlan = StopPlan(listener: readme[0], ancestors: [], otherPorts: [], neighbours: [])
+        demoPlan.watcher = Watcher(process: npm.process, willStop: [npm.process, readme[0].process])
+        let again = demo(l(3000, 5310, "node", p("shop / web", "shop/apps/web", "main", group: "shop", root: "shop"), up: 2, .dev, .init(tool: .portcaptain), ["::"]), 398, 2.6)
+        let ended = Stopped(listener: readme[0], launch: Launch(sample: ["npm", "run", "dev"], folder: readme[0].folder ?? "/", port: 3000))
+        try shot("demo1", demoRows)
+        try shot("demo2", demoRows) { $0.card = .confirm(demoPlan) }
+        try shot("demo3", demoRows) { $0.card = .working("Stopping shop / web…") }
+        try shot("demo4", Array(demoRows.dropFirst())) { $0.stopped = [ended]; $0.card = .success("Stopped shop / web and nodemon. Port 3000 is free.") }
+        try shot("demo5", Array(demoRows.dropFirst())) { $0.stopped = [ended]; $0.card = .working("Starting shop / web…") }
+        try shot("demo6", [again] + demoRows.dropFirst()) { $0.card = .success("Running again: shop / web on port 3000") }
         try shot("stopped", Array(readme.prefix(2))) { $0.stopped = old }
         try shot("allstopped", []) { $0.stopped = old }
         try shot("restart", Array(readme.prefix(2))) {

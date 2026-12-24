@@ -11,7 +11,7 @@ BIN_DIR  ?= $(HOME)/.local/bin
 APP_DIR  ?= /Applications
 FW       := $(CLT)/Library/Developer/Frameworks
 
-.PHONY: all test live-test app-test snapshots install dist
+.PHONY: all test live-test app-test snapshots demo install dist
 all: build/port $(APP)
 
 # One shared module, linked into the app, the command and the tests.
@@ -49,6 +49,10 @@ build/snapshot: build/libPortCore.a $(APP_SRC) Tests/Snapshot/Snapshot.swift
 snapshots: build/snapshot
 	@mkdir -p build/snapshots
 	./build/snapshot build/snapshots
+
+# The animation in the README. Needs Python with Pillow.
+demo: snapshots
+	python3 Tests/Snapshot/demo.py build/snapshots docs/demo.gif
 
 # Drives the app's real stop logic against throwaway servers.
 build/apptest: build/libPortCore.a $(APP_SRC) Tests/AppFlow/AppFlow.swift
