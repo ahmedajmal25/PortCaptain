@@ -53,7 +53,7 @@ snapshots: build/snapshot
 
 # The animation in the README. Needs Python with Pillow.
 demo: snapshots
-	python3 Tests/Snapshot/demo.py build/snapshots docs/demo-animation.gif
+	python3 Tests/Snapshot/demo.py build/snapshots docs/groups-demo.gif
 
 # Draws Resources/AppIcon.icns again, after a change to Logo.swift
 icon:

@@ -2,7 +2,7 @@
 
 **Your coding tools leave servers running. See who started each one, and stop only the right one.**
 
-<img src="docs/demo-animation.gif" width="440" alt="Demo: port 3000 is busy. PortCaptain shows the server that uses it, stops it together with nodemon, and starts it again with one click.">
+<img src="docs/groups-demo.gif" width="440" alt="Demo: one click switches from the Shop group to the Travel site group. PortCaptain lists what stops and starts, starts the three servers, and then opens an env file in VS Code.">
 
 A native macOS menu bar app and a command, `port`. For every dev server it shows the project, folder, branch, uptime, memory and the tool that started it, such as an AI coding agent, Cursor, VS Code, Windsurf, Zed, JetBrains or a terminal.
 

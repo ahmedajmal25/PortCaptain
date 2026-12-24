@@ -73,18 +73,26 @@ import SwiftUI
             })
         }
         // The scenes of the demo in the README, put together by demo.py
-        let demoRows = [readme[0], readme[1], readme[2], readme[5]]
-        let npm = l(1, 4200, "node", nil, up: 7200, args: ["node", "/Users/me/Projects/shop/node_modules/.bin/nodemon", "server.js"])
-        var demoPlan = StopPlan(listener: readme[0], ancestors: [], otherPorts: [], neighbours: [])
-        demoPlan.watcher = Watcher(process: npm.process, willStop: [npm.process, readme[0].process])
-        let again = demo(l(3000, 5310, "node", p("shop / web", "shop/apps/web", "main", group: "shop", root: "shop"), up: 2, .dev, .init(tool: .portcaptain), ["::"]), 398, 2.6)
-        let ended = Stopped(listener: readme[0], launch: Launch(sample: ["npm", "run", "dev"], folder: readme[0].folder ?? "/", port: 3000))
-        try shot("demo1", demoRows)
-        try shot("demo2", demoRows) { $0.card = .confirm(demoPlan) }
-        try shot("demo3", demoRows) { $0.card = .working("Stopping shop / web…") }
-        try shot("demo4", Array(demoRows.dropFirst())) { $0.stopped = [ended]; $0.card = .success("Stopped shop / web and nodemon. Port 3000 is free.") }
-        try shot("demo5", Array(demoRows.dropFirst())) { $0.stopped = [ended]; $0.card = .working("Starting shop / web…") }
-        try shot("demo6", [again] + demoRows.dropFirst()) { $0.card = .success(AppModel.runningAgain([again])) }
+        let shop = groups[0], travel = groups[1], ours = Origin(tool: .portcaptain)
+        func trip(_ port: Int, _ name: String, _ megabytes: UInt64) -> Listener { demo(l(port, Int32(port + 2000), "node", p("travel-" + name, "travel/" + name, "main"), up: 4, .dev, ours), megabytes, 1.2) }
+        let trips = [trip(3100, "web", 398), trip(3101, "api", 171), trip(3102, "maps", 126)], redis = readme[5]
+        let before = [readme[0], readme[1], redis]
+        let shopStops = zip(shop.servers, before).map { (from: "Shop", server: $0, plan: StopPlan(listener: $1, ancestors: [], otherPorts: [], neighbours: [])) }
+        try shot("demo1", before) { $0.serverGroups = groups }
+        try shot("demo2", before) { $0.serverGroups = groups; $0.card = .group(GroupChange(group: travel, starts: travel.servers, stops: shopStops)) }
+        try shot("demo3", before) { $0.serverGroups = groups; $0.busyGroup = travel.id
+            $0.card = .progress(GroupProgress(title: "Switching to Travel site", text: "Stopping 2 servers.", lines: shop.servers.map { ($0, .busy) })) }
+        try shot("demo4", [redis]) { $0.serverGroups = groups; $0.busyGroup = travel.id; 
+            $0.card = .progress(GroupProgress(title: "Switching to Travel site", text: "", lines: travel.servers.map { ($0, .busy) })) }
+        try shot("demo5", [trips[1], redis]) { $0.serverGroups = groups; $0.busyGroup = travel.id
+            $0.card = .progress(GroupProgress(title: "Switching to Travel site", text: "", lines: travel.servers.map { ($0, $0.port == 3101 ? .ready : .busy) })) }
+        try shot("demo6", [trips[1], trips[2], redis]) { $0.serverGroups = groups; $0.busyGroup = travel.id
+            $0.card = .progress(GroupProgress(title: "Switching to Travel site", text: "", lines: travel.servers.map { ($0, $0.port == 3100 ? .busy : .ready) })) }
+        try shot("demo7", trips + [redis]) { $0.serverGroups = groups; $0.card = .success("Travel site is running\nPorts 3100, 3101, 3102") }
+        let envs = EnvPanel(title: "Travel site", projects: travel.servers.map { s in
+            EnvPanel.Project(id: s.key, port: s.port, name: s.name, root: s.folder, files: [EnvFile(path: s.folder + (s.name == "web" ? "/.env.local" : "/.env"), modified: Date())]) })
+        try shot("demo8", trips + [redis]) { $0.serverGroups = groups; $0.envPanel = envs }
+        try shot("demo9", trips + [redis]) { $0.serverGroups = groups; $0.envPanel = envs; $0.toast = ("In VS Code", true) }
         try shot("stopped", Array(readme.prefix(2))) { $0.stopped = old }
         try shot("allstopped", []) { $0.stopped = old }
         try shot("restart", Array(readme.prefix(2))) {

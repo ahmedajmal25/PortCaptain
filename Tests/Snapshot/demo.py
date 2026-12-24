@@ -1,9 +1,9 @@
-"""Puts the demo scenes from `make snapshots` together as docs/demo-animation.gif. Needs Pillow: `make demo`"""
+"""Puts the demo scenes from `make snapshots` together as docs/groups-demo.gif. Needs Pillow: `make demo`"""
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
 folder, out = sys.argv[1:3]
-scenes = [Image.open(f"{folder}/demo{n}-dark.png").convert("RGB") for n in range(1, 7)]
+scenes = [Image.open(f"{folder}/demo{n}-dark.png").convert("RGB") for n in range(1, 10)]
 W, TOP, LEFT = 960, 100, 40
 H = TOP + max(s.height for s in scenes) + 36
 FONT = ImageFont.truetype("/System/Library/Fonts/SFNS.ttf", 38)
@@ -43,19 +43,20 @@ def click(scene, caption, at):
     still = base(scene, caption)
     for c in (0.3, 0.65, 1): frames.append(pointer(still, at, c)); times.append(70)
 
-START, STOP, KILL, PLAY = (430, 680), (765, 355), (797, 467), (762, 778)
-busy, kill, free, again = "Port 3000 is busy. Who uses it?", "Stop it, together with nodemon", "Port 3000 is free", "Changed your mind? Start it again"
-hold(1, busy, START, 1700); move(1, busy, START, STOP); hold(1, busy, STOP, 250); click(1, busy, STOP)
-hold(2, kill, STOP, 1100); move(2, kill, STOP, KILL, 8); hold(2, kill, KILL, 500); click(2, kill, KILL)
-hold(3, kill, KILL, 700); hold(4, free, KILL, 1700)
-move(4, again, KILL, PLAY); hold(4, again, PLAY, 600); click(4, again, PLAY)
-hold(5, again, PLAY, 900); done = "Same command, same folder, same settings"
-move(6, done, PLAY, (440, 850), 8); hold(6, done, (440, 850), 2600)
+START, SWITCH, CONFIRM, ENV, FILE = (430, 700), (634, 364), (698, 482), (750, 492), (732, 290)
+groups, ask, work, done, env, opened = ("Projects that belong together", "See what stops and what starts", "One click switches everything",
+                                        "Ready to work", "Need an env file?", "It opens in VS Code")
+hold(1, groups, START, 1700); move(1, groups, START, SWITCH); hold(1, groups, SWITCH, 300); click(1, groups, SWITCH)
+hold(2, ask, SWITCH, 1500); move(2, ask, SWITCH, CONFIRM, 8); hold(2, ask, CONFIRM, 600); click(2, ask, CONFIRM)
+hold(3, work, CONFIRM, 900); hold(4, work, CONFIRM, 700); hold(5, work, CONFIRM, 700); hold(6, work, CONFIRM, 700)
+hold(7, done, CONFIRM, 1500); move(7, env, CONFIRM, ENV, 6); hold(7, env, ENV, 500); click(7, env, ENV)
+hold(8, env, ENV, 900); move(8, env, ENV, FILE, 8); hold(8, env, FILE, 400); click(8, env, FILE)
+hold(9, opened, FILE, 2600)
 
 # One palette for all frames, so nothing flickers.
-sheet = Image.new("RGB", (W, H * 6))
-for i in range(6): sheet.paste(base(i + 1, busy), (0, H * i))
-palette = pointer(sheet, STOP, 0.3).quantize(256, method=Image.Quantize.MEDIANCUT)
+sheet = Image.new("RGB", (W, H * len(scenes)))
+for i in range(len(scenes)): sheet.paste(base(i + 1, groups), (0, H * i))
+palette = pointer(sheet, SWITCH, 0.3).quantize(256, method=Image.Quantize.MEDIANCUT)
 small = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
 small[0].save(out, save_all=True, append_images=small[1:], duration=times, loop=0, optimize=False, disposal=1)
 print(f"{out}: {len(frames)} frames, {sum(times) / 1000:.1f} s")
