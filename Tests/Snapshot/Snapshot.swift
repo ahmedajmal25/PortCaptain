@@ -26,6 +26,11 @@ import SwiftUI
             l(8000, 77, "python3.12", p("old-api", "old-api"), up: 60, note: "Folder was deleted or can't be read"),
             l(6379, 1052, "redis-server", nil, up: 9000, .database, label: "Redis", brew: "redis")]
         let out = CommandLine.arguments[1]
+        // Everything has to fit on the screen. Another height can be given, such as 640 for a small laptop.
+        WindowSize.screen = CommandLine.arguments.dropFirst(2).first.flatMap(Double.init).map { CGFloat($0) }
+        let screen = WindowSize.screen ?? NSScreen.main?.visibleFrame.height ?? 800
+        var tallest: CGFloat = 0, tooTall: [String] = []
+        defer { print("Tallest window: \(Int(tallest)) of \(Int(screen))" + (tooTall.isEmpty ? "" : ". TOO TALL: \(tooTall)")) }
         func shot(_ name: String, _ rows: [Listener], error: String? = nil, _ edit: (AppModel) -> Void = { _ in }) throws {
             for dark in [false, true] {
                 let m = AppModel(preview: rows, error: error); m.showAll = false; edit(m)
@@ -40,6 +45,7 @@ import SwiftUI
                         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
                     } else { print("no scroll view found") }
                 }
+                tallest = max(tallest, v.fittingSize.height); if v.fittingSize.height > screen - 60 { tooTall.append(name) }
                 guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
                 v.cacheDisplay(in: v.bounds, to: rep)
                 try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(out)/\(name)-\(dark ? "dark" : "light").png"))
@@ -65,7 +71,10 @@ import SwiftUI
         func part(_ port: Int, _ name: String, _ folder: String) -> GroupServer { GroupServer(port: port, name: name, folder: NSHomeDirectory() + "/Projects/" + folder, command: "npm run dev") }
         let groups = [ServerGroup(name: "Shop", servers: [part(3000, "web", "shop/apps/web"), part(3001, "api", "shop/apps/api")]),
                       ServerGroup(name: "Travel site", servers: [part(3100, "web", "travel/web"), part(3101, "api", "travel/api"), part(3102, "maps", "travel/maps")])]
+        let onBranches = Dictionary(uniqueKeysWithValues: groups.flatMap(\.servers).map { ($0.folder, Checkout.branch($0.name == "maps" ? "offline-maps" : "main")) })
+        func inGroups(_ m: AppModel) { m.serverGroups = groups; m.checkouts = onBranches; m.tab = .groups }
         try shot("readme", readme) { $0.stopped = [old[0]]; $0.serverGroups = groups }
+        try shot("readme-groups", readme) { inGroups($0) }
         try shot("readme-env", readme) { m in
             m.serverGroups = groups
             m.envPanel = EnvPanel(title: "Travel site", projects: zip(groups[1].servers, [[".env.local", ".env"], [".env"], [".env"]]).map { s, names in
@@ -74,25 +83,25 @@ import SwiftUI
         }
         // The scenes of the demo in the README, put together by demo.py
         let shop = groups[0], travel = groups[1], ours = Origin(tool: .portcaptain)
-        func trip(_ port: Int, _ name: String, _ megabytes: UInt64) -> Listener { demo(l(port, Int32(port + 2000), "node", p("travel-" + name, "travel/" + name, "main"), up: 4, .dev, ours), megabytes, 1.2) }
+        func trip(_ port: Int, _ name: String, _ megabytes: UInt64) -> Listener { demo(l(port, Int32(port + 2000), "node", p("travel-" + name, "travel/" + name, name == "maps" ? "offline-maps" : "main"), up: 4, .dev, ours), megabytes, 1.2) }
         let trips = [trip(3100, "web", 398), trip(3101, "api", 171), trip(3102, "maps", 126)], redis = readme[5]
         let before = [readme[0], readme[1], redis]
         let shopStops = zip(shop.servers, before).map { (from: "Shop", server: $0, plan: StopPlan(listener: $1, ancestors: [], otherPorts: [], neighbours: [])) }
-        try shot("demo1", before) { $0.serverGroups = groups }
-        try shot("demo2", before) { $0.serverGroups = groups; $0.card = .group(GroupChange(group: travel, starts: travel.servers, stops: shopStops)) }
-        try shot("demo3", before) { $0.serverGroups = groups; $0.busyGroup = travel.id
+        try shot("demo1", before) { inGroups($0) }
+        try shot("demo2", before) { inGroups($0); $0.card = .group(GroupChange(group: travel, starts: travel.servers, stops: shopStops)) }
+        try shot("demo3", before) { inGroups($0); $0.busyGroup = travel.id
             $0.card = .progress(GroupProgress(title: "Switching to Travel site", text: "Stopping 2 servers.", lines: shop.servers.map { ($0, .busy) })) }
-        try shot("demo4", [redis]) { $0.serverGroups = groups; $0.busyGroup = travel.id; 
+        try shot("demo4", [redis]) { inGroups($0); $0.busyGroup = travel.id; 
             $0.card = .progress(GroupProgress(title: "Switching to Travel site", text: "", lines: travel.servers.map { ($0, .busy) })) }
-        try shot("demo5", [trips[1], redis]) { $0.serverGroups = groups; $0.busyGroup = travel.id
+        try shot("demo5", [trips[1], redis]) { inGroups($0); $0.busyGroup = travel.id
             $0.card = .progress(GroupProgress(title: "Switching to Travel site", text: "", lines: travel.servers.map { ($0, $0.port == 3101 ? .ready : .busy) })) }
-        try shot("demo6", [trips[1], trips[2], redis]) { $0.serverGroups = groups; $0.busyGroup = travel.id
+        try shot("demo6", [trips[1], trips[2], redis]) { inGroups($0); $0.busyGroup = travel.id
             $0.card = .progress(GroupProgress(title: "Switching to Travel site", text: "", lines: travel.servers.map { ($0, $0.port == 3100 ? .busy : .ready) })) }
-        try shot("demo7", trips + [redis]) { $0.serverGroups = groups; $0.card = .success("Travel site is running\nPorts 3100, 3101, 3102") }
+        try shot("demo7", trips + [redis]) { inGroups($0); $0.card = .success("Travel site is running\nPorts 3100, 3101, 3102") }
         let envs = EnvPanel(title: "Travel site", projects: travel.servers.map { s in
             EnvPanel.Project(id: s.key, port: s.port, name: s.name, root: s.folder, files: [EnvFile(path: s.folder + (s.name == "web" ? "/.env.local" : "/.env"), modified: Date())]) })
-        try shot("demo8", trips + [redis]) { $0.serverGroups = groups; $0.envPanel = envs }
-        try shot("demo9", trips + [redis]) { $0.serverGroups = groups; $0.envPanel = envs; $0.toast = ("In VS Code", true) }
+        try shot("demo8", trips + [redis]) { inGroups($0); $0.envPanel = envs }
+        try shot("demo9", trips + [redis]) { inGroups($0); $0.envPanel = envs; $0.toast = ("In VS Code", true) }
         try shot("stopped", Array(readme.prefix(2))) { $0.stopped = old }
         try shot("allstopped", []) { $0.stopped = old }
         try shot("restart", Array(readme.prefix(2))) {
@@ -146,11 +155,16 @@ import SwiftUI
         func stops(_ g: ServerGroup, _ from: String) -> [(from: String, server: GroupServer, plan: StopPlan)] {
             g.servers.compactMap { s in nine.first(where: s.matches).map { (from, s, StopPlan(listener: $0, ancestors: [], otherPorts: [], neighbours: [])) } }
         }
-        try shot("g-list", nine) { $0.serverGroups = [garden, kitchen] }
-        try shot("g-none", Array(nine.prefix(3))) { _ in }
-        try shot("g-partly", Array(nine.prefix(4))) { $0.serverGroups = [garden, kitchen, demoGroup] }
+        let names = ["feature/new-calendar-layout-for-mobile", "main", "fix/long-plant-names", "test", "feature/new-calendar-layout"]
+        func checkouts(_ gs: [ServerGroup]) -> [String: Checkout] { Dictionary(gs.flatMap(\.servers).enumerated().map { ($1.folder, .branch(names[$0 % names.count])) }, uniquingKeysWith: { a, _ in a }) }
+        func grouped(_ m: AppModel, _ gs: [ServerGroup]) { m.serverGroups = gs; m.tab = .groups; m.checkouts = checkouts(gs) }
+        try shot("g-running", nine) { grouped($0, [garden, kitchen, demoGroup]); $0.tab = .running }
+        try shot("g-list", nine) { grouped($0, [garden, kitchen, demoGroup]) }
+        try shot("g-closed", nine) { grouped($0, [garden, kitchen, demoGroup]); $0.collapsed = [garden.id, kitchen.id]; $0.checkouts[demoGroup.servers[0].folder] = .folderMissing; $0.checkouts[demoGroup.servers[1].folder] = .unknown }
+        try shot("g-none", Array(nine.prefix(3))) { $0.tab = .groups }
+        try shot("g-partly", Array(nine.prefix(4))) { grouped($0, [garden, demoGroup]) }
+        try shot("one", [rows[5]]) { $0.serverGroups = [garden, kitchen, demoGroup] }
         try shot("g-off", []) { $0.serverGroups = [garden, kitchen] }
-        try shot("g-many", nine) { m in m.serverGroups = [garden, kitchen, demoGroup] + (1...3).map { ServerGroup(name: "A group with quite a long name \($0)", servers: demoGroup.servers) } }
         func files(_ names: [String]) -> [EnvFile] { names.map { EnvFile(path: "/x/" + $0, modified: Date()) } }
         let env = kitchen.servers.enumerated().map { i, s in EnvPanel.Project(id: s.key, port: s.port, name: s.name, root: s.folder, files: files([[".env.local", ".env", ".env.example"], [".env.development", ".env.example"], [], [".env"], [".env"], [".env", ".env.staging-test-accounts"], [".env"]][i])) }
         try shot("e-panel", nine) { $0.serverGroups = [garden, kitchen]; $0.envPanel = EnvPanel(title: "Kitchen", projects: env); $0.toast = ("In VS Code", true) }
@@ -175,6 +189,10 @@ import SwiftUI
         try shot("g-empty", []) { $0.draft = GroupDraft() }
         try shot("g-edit", nine) { $0.serverGroups = [garden, kitchen]; $0.draft = GroupDraft(original: kitchen.id, name: "Kitchen", servers: chosen, picking: false, root: root, open: chosen[2].id) }
         try shot("g-error", nine) { $0.serverGroups = [garden, kitchen]; $0.draft = GroupDraft(original: kitchen.id, name: "Kitchen", servers: Array(chosen.prefix(2)), picking: false, root: root, error: "seed-catalog: Enter its port.", confirmDelete: true) }
+        try shot("x-problem", nine) { $0.card = .problem((1...9).map { "Port \(7000 + $0): the server could not be stopped, because its process belongs to something else that PortCaptain never touches." }.joined(separator: "\n")) }
+        var blocked = change; blocked.blocked = kitchen.servers.filter { $0.port != 3001 }.map { ($0, "portfolio") }
+        try shot("x-blocked", nine) { grouped($0, [garden, kitchen, demoGroup]); $0.card = .group(blocked) }
+        try shot("x-env", nine) { $0.envPanel = EnvPanel(title: "Kitchen", projects: env + env.map { EnvPanel.Project(id: $0.id + "b", port: $0.port, name: $0.name, root: $0.root, files: $0.files) }, showExamples: true) }
         try shot("many", nine + nine.map { var x = $0; x.port += 100; return x })
         try shot("scrolled", nine + nine.map { var x = $0; x.port += 100; return x })
         try shot("opened", Array(seven.prefix(2))) { $0.expanded = [seven[0].id] }

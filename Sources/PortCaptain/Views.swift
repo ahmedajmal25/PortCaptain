@@ -1,22 +1,28 @@
 import PortCore
 import SwiftUI
 
+/// Height of the part between the search field and the footer
+@MainActor enum WindowSize {
+    /// Stands in for the real screen in pictures and tests
+    static var screen: CGFloat?
+    /// Leaves space for the search field, the footer, and the gap above the shortcut's window
+    static var most: CGFloat { max(300, min(640, (screen ?? NSScreen.main?.visibleFrame.height ?? 800) - 200)) }
+    static var least: CGFloat { min(360, most) }
+    /// The scrolling part of a question, with its title, text and buttons around it
+    static func inside(_ wanted: CGFloat, around: CGFloat) -> CGFloat { max(60, min(wanted, most - around)) }
+}
+
 struct ContentView: View {
     @ObservedObject var model: AppModel
     var place = "menu"
+    @State private var cardHeight: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 0) {
             header.padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 10)
-            if let c = model.card { CardView(card: c, model: model).padding([.horizontal, .bottom], 10) }
-            if model.draft != nil {
-                GroupEditor(model: model, draft: Binding(get: { model.draft ?? GroupDraft() }, set: { if model.draft != nil { model.draft = $0 } }))
-            } else if let p = model.envPanel {
-                EnvPanelView(model: model, panel: p)
-            } else {
-                if model.search.isEmpty { GroupsView(model: model) }
-                list
-            }
+            VStack(spacing: 0) { content }
+                // The same size with one server or six, and on both tabs. A longer list makes it grow, but never past the screen.
+                .frame(minHeight: WindowSize.least, maxHeight: WindowSize.most, alignment: .top).fixedSize(horizontal: false, vertical: true).clipped()
             Divider()
             footer.padding(.horizontal, 12).padding(.vertical, 8)
         }
@@ -24,6 +30,19 @@ struct ContentView: View {
         // The default menu material lets a bright page shine through and weakens the grey text.
         .background(Color(nsColor: .windowBackgroundColor).opacity(0.95).ignoresSafeArea())
         .background(WindowVisibility { [place] in model.setVisible($0, place: place) })
+    }
+
+    @ViewBuilder private var content: some View {
+        if let c = model.card { CardView(card: c, model: model).padding([.horizontal, .bottom], 10).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 } }
+        if model.draft != nil {
+            GroupEditor(model: model, draft: Binding(get: { model.draft ?? GroupDraft() }, set: { if model.draft != nil { model.draft = $0 } }), room: room)
+        } else if let p = model.envPanel {
+            EnvPanelView(model: model, panel: p, room: room)
+        } else {
+            // A search looks through the running servers.
+            if model.search.isEmpty { TabBar(model: model) }
+            if model.search.isEmpty, model.tab == .groups { GroupsView(model: model, maxHeight: maxHeight) } else { list }
+        }
     }
 
     private var header: some View {
@@ -66,6 +85,10 @@ struct ContentView: View {
         }
     }
 
+    /// What the question or message on top leaves for the rest
+    private var room: CGFloat { WindowSize.most - (model.card == nil ? 0 : cardHeight) }
+    private var maxHeight: CGFloat { max(60, room - (model.search.isEmpty ? 36 : 0)) }
+
     @ViewBuilder private var list: some View {
         let groups = model.listed, stopped = model.recentlyStopped
         VStack(spacing: 0) {
@@ -84,7 +107,11 @@ struct ContentView: View {
                 ProgressView().controlSize(.small).padding(30)
             } else if groups.isEmpty, stopped.isEmpty || model.search.isEmpty, model.error == nil, model.answer == nil {
                 Notice(icon: model.search.isEmpty ? Logo.name : "magnifyingglass", title: model.search.isEmpty ? "No dev servers running" : "Nothing found",
-                       text: model.search.isEmpty ? "Servers appear here as soon as they start." : nil) { EmptyView() }
+                       text: model.search.isEmpty ? "Servers appear here as soon as they start." : nil) {
+                    if model.search.isEmpty, !model.serverGroups.isEmpty { Button("Show groups") { model.tab = .groups }.buttonStyle(SoftButton(tone: .accent)) }
+                }
+                // In the middle of the empty window
+                .padding(.top, model.card == nil && stopped.isEmpty ? 65 : 0)
             }
             if !groups.isEmpty || !stopped.isEmpty {
                 SlimScrollView {
@@ -94,7 +121,7 @@ struct ContentView: View {
                     }
                         .padding(.horizontal, 10).padding(.bottom, 10)
                 }
-                .frame(maxHeight: max(150, min(model.card == nil ? 640 : 380, (NSScreen.main?.visibleFrame.height ?? 800) - (model.card == nil ? 170 : 430)) - (model.search.isEmpty ? CGFloat(min(model.serverGroups.count, 4)) * 57 + 22 : 0)))
+                .frame(maxHeight: maxHeight)
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -120,6 +147,38 @@ struct ContentView: View {
                 .buttonStyle(SoftButton(tone: .neutral)).help("Finds the next free port at or above this number and copies it")
         }
         .font(.callout)
+    }
+}
+
+struct TabBar: View {
+    @ObservedObject var model: AppModel
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 2) {
+                tab(.running, "Running", model.visibleRows.count)
+                tab(.groups, "Groups", model.serverGroups.count)
+            }
+            .padding(2).background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+            Spacer(minLength: 0)
+            if model.tab == .groups, !model.serverGroups.isEmpty {
+                Button { model.newGroup() } label: { Label("New group", systemImage: "plus").labelStyle(TightLabel()) }
+                    .buttonStyle(SoftButton(tone: .neutral)).disabled(model.busy).help("Save projects that belong together, to start and stop them at once")
+            }
+        }
+        .padding(.horizontal, 12).padding(.bottom, 8)
+    }
+    private func tab(_ t: Tab, _ title: String, _ count: Int) -> some View {
+        let on = model.tab == t
+        return Button { model.tab = t } label: {
+            HStack(spacing: 5) {
+                Text(title).fontWeight(on ? .semibold : .medium)
+                Text(String(count)).font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(on ? AnyShapeStyle(Tone.accent.color) : AnyShapeStyle(.secondary))
+            }
+            .font(.callout).foregroundStyle(on ? .primary : .secondary)
+            .padding(.horizontal, 12).padding(.vertical, 4)
+            .background(Color.primary.opacity(on ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel("\(title), \(count)").accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -224,15 +283,31 @@ struct PlaceLine: View {
     /// The folder tells more than the package name, so make it stand out
     var emphasized = false
     var body: some View {
-        HStack(spacing: 8) {
-            if let branch { Label(Format.clean(branch), systemImage: "arrow.triangle.branch").truncationMode(.middle).help(branch).frame(maxWidth: 110, alignment: .leading).fixedSize(horizontal: branch.count < 20, vertical: false) }
-            if let folder {
-                // The end of a folder name usually tells projects apart, so cut the start.
-                Label(Format.clean(short ?? folder), systemImage: "folder").truncationMode(.head).help(Format.path(folder))
-                    .fontWeight(emphasized ? .semibold : nil).foregroundStyle(emphasized ? .primary : .secondary)
-            }
+        // Two lines if one is too short: a long branch or folder name often differs only at the end.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { parts }
+            VStack(alignment: .leading, spacing: 1) { parts }
         }
         .labelStyle(TightLabel()).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+    }
+    @ViewBuilder private var parts: some View {
+        if let branch { BranchLabel(branch: branch) }
+        if let folder {
+            // The end of a folder name usually tells projects apart, so cut the start.
+            Label(Format.clean(short ?? folder), systemImage: "folder").truncationMode(.head).help(Format.path(folder))
+                .fontWeight(emphasized ? .semibold : nil).foregroundStyle(emphasized ? .primary : .secondary)
+        }
+    }
+}
+
+struct BranchLabel: View {
+    let branch: String
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "arrow.triangle.branch").imageScale(.small).foregroundStyle(Tone.accent.color)
+            Text(Format.clean(branch)).fontWeight(.medium).truncationMode(.middle)
+        }
+        .font(.caption).lineLimit(1).help("Branch \(Format.clean(branch))").accessibilityElement(children: .ignore).accessibilityLabel("Branch \(Format.clean(branch))")
     }
 }
 
@@ -320,7 +395,9 @@ struct RowView: View {
                 Text(Format.clean(l.shortTitle)).font(.body.weight(.semibold)).lineLimit(1)
                 if l.kind == .dev, !grouped || l.project?.differingFolderName != nil {
                     let f = l.project?.folder ?? l.folder
-                    PlaceLine(branch: grouped ? nil : l.project?.branch, folder: f, short: f.map(model.shortFolder), emphasized: l.project?.differingFolderName != nil)
+                    let short = f.map(model.shortFolder)
+                    // A folder named like the project says nothing new.
+                    PlaceLine(branch: grouped ? nil : l.project?.branch, folder: short == l.shortTitle && l.project?.branch != nil ? nil : f, short: short, emphasized: l.project?.differingFolderName != nil)
                 }
                 // Full badges if they fit, otherwise icons for the extras. A row must never be wider than the window.
                 ViewThatFits(in: .horizontal) {
@@ -429,7 +506,7 @@ struct CardView: View {
             VStack(alignment: .leading, spacing: 3) { ForEach(Array(lines.enumerated()), id: \.offset) { Text(Format.clean($1)).fixedSize(horizontal: false, vertical: true) } }
                 .font(.caption.monospaced()).frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
+        .frame(maxHeight: WindowSize.inside(220, around: 240)).fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private var content: some View {
@@ -510,7 +587,9 @@ struct CardView: View {
         case .success(let s):
             let lines = s.split(separator: "\n", maxSplits: 1).map(String.init)
             message(lines.first ?? "", "checkmark.circle.fill", details: lines.count > 1 ? lines[1] : nil)
-        case .problem(let s): message(s, "exclamationmark.triangle.fill")
+        case .problem(let s):
+            if s.count < 600 { message(s, "exclamationmark.triangle.fill") }
+            else { SlimScrollView { message(s, "exclamationmark.triangle.fill").padding(.trailing, 12) }.frame(maxHeight: WindowSize.inside(300, around: 60)).fixedSize(horizontal: false, vertical: true) }
         }
     }
 

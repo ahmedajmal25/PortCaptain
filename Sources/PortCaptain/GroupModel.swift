@@ -81,8 +81,16 @@ extension AppModel {
             let names = others(g).filter { o in isActive(o) && g.servers.contains { s in running(s) != nil && o.servers.contains(where: s.isSame) } }.map(\.name)
             return "\(total) server\(total == 1 ? "" : "s")" + (names.isEmpty ? "" : " · \(up.count) shared with \(names.joined(separator: " and "))")
         }
+        // Next to "Start missing" there is no room for more.
+        if state(g) == .partly { return "\(up.count) of \(total) running" }
         let memory = Dictionary(up.map { ($0.pid, $0.memory ?? 0) }, uniquingKeysWith: { a, _ in a }).values.reduce(0, +)
         return "\(up.count) of \(total) running · \(Format.memory(memory))"
+    }
+
+    /// For a closed row: the one branch all of its projects are on, or how many there are
+    func branches(_ g: ServerGroup) -> String? {
+        let names = Set(g.servers.compactMap { s -> String? in if case .branch(let b)? = checkouts[s.folder] { return b }; return nil })
+        return names.count > 1 ? "\(names.count) branches" : names.first
     }
 
     // MARK: stopping and switching
@@ -318,7 +326,8 @@ extension AppModel {
             var all = serverGroups
             if let i = all.firstIndex(where: { $0.id == g.id }) { all[i] = g } else { all.append(g) }
             try groupStore?.save(all)
-            serverGroups = all; draft = nil
+            serverGroups = all; draft = nil; tab = .groups
+            Task { await readBranches() }
         } catch { d.error = error.localizedDescription; draft = d }
     }
 

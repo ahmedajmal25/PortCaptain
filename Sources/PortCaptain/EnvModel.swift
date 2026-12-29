@@ -85,13 +85,14 @@ extension AppModel {
 struct EnvPanelView: View {
     @ObservedObject var model: AppModel
     let panel: EnvPanel
+    let room: CGFloat
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(Format.clean("Env files of \(panel.title)")).font(.headline).lineLimit(1)
             SlimScrollView {
                 VStack(spacing: 4) { ForEach(panel.projects) { row($0) } }.padding(.trailing, panel.projects.count > 8 ? 12 : 0)
             }
-            .frame(maxHeight: 460).fixedSize(horizontal: false, vertical: true)
+            .frame(maxHeight: max(60, room - 140)).fixedSize(horizontal: false, vertical: true)
             Text("Most servers read these files only when they start. Restart a server after a change.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 if panel.projects.contains(where: { $0.files.contains(where: \.isExample) }) {

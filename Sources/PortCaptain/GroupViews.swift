@@ -1,41 +1,72 @@
 import PortCore
 import SwiftUI
 
-/// The saved groups, above the running servers
+/// The saved groups, in their own tab
 struct GroupsView: View {
     @ObservedObject var model: AppModel
+    let maxHeight: CGFloat
     var body: some View {
-        VStack(spacing: 5) {
-            HStack {
-                // Without groups this line is above the running servers.
-                Text(model.serverGroups.isEmpty && !model.listed.isEmpty ? "Running" : "Groups").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Spacer()
-                Button { model.newGroup() } label: { Label("New group", systemImage: "plus").labelStyle(TightLabel()).font(.caption.weight(.medium)) }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).disabled(model.busy).help("Save projects that belong together, to start and stop them at once")
+        if model.serverGroups.isEmpty {
+            Notice(icon: "square.stack.3d.up", title: "No groups yet", text: "Save projects that belong together, then start, stop or switch them with one click.") {
+                Button("New group") { model.newGroup() }.buttonStyle(SoftButton(tone: .accent)).disabled(model.busy)
             }
-            .padding(.horizontal, 4)
-            if model.serverGroups.count > 4 {
-                SlimScrollView { rows.padding(.trailing, 12) }.frame(height: 230)
-            } else { rows }
-            if !model.serverGroups.isEmpty, !model.listed.isEmpty {
-                Text("Running").font(.caption.weight(.semibold)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4).padding(.top, 5)
+            .padding(.top, model.card == nil ? 65 : 0)
+        } else {
+            SlimScrollView {
+                VStack(spacing: 6) { ForEach(model.serverGroups) { SavedGroupRow(group: $0, model: model) } }.padding(.horizontal, 10).padding(.bottom, 10)
             }
+            .frame(maxHeight: maxHeight).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 10).padding(.bottom, 5)
     }
-    private var rows: some View { VStack(spacing: 5) { ForEach(model.serverGroups) { SavedGroupRow(group: $0, model: model) } } }
 }
 
 struct SavedGroupRow: View {
     let group: ServerGroup
     @ObservedObject var model: AppModel
     var body: some View {
+        let open = !model.collapsed.contains(group.id)
+        VStack(alignment: .leading, spacing: 8) {
+            title(open)
+            if open {
+                VStack(spacing: 4) { ForEach(group.servers) { line($0) } }
+                    .padding(.leading, 19)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.07)))
+    }
+
+    /// One server: running or not, port, name and branch
+    private func line(_ s: GroupServer) -> some View {
+        let up = model.running(s) != nil
+        return HStack(spacing: 8) {
+            Text(String(s.port)).font(.callout.weight(.semibold).monospacedDigit()).foregroundStyle(up ? AnyShapeStyle(Tone.accent.color) : AnyShapeStyle(.secondary)).frame(width: 40, alignment: .leading)
+            Text(Format.clean(s.name)).font(.callout).lineLimit(1).truncationMode(.middle).help(Format.path(s.folder)).layoutPriority(1)
+            if up { Circle().fill(Tone.good.color).frame(width: 6, height: 6).help("Running") }
+            Spacer(minLength: 6)
+            switch model.checkouts[s.folder] {
+            case .branch(let b): BranchLabel(branch: b).foregroundStyle(.secondary)
+            case .unknown: Text("Branch unknown").font(.caption).foregroundStyle(.tertiary).fixedSize().help("This folder isn't in Git, or its branch can't be read")
+            case .folderMissing: Text("Folder not found").font(.caption).foregroundStyle(Tone.caution.color).fixedSize()
+            case nil: EmptyView()
+            }
+        }
+        .accessibilityElement(children: .combine).accessibilityValue(up ? "Running" : "Not running")
+    }
+
+    private func title(_ open: Bool) -> some View {
         let state = model.state(group)
-        HStack(spacing: 8) {
+        return HStack(spacing: 8) {
             dot(state).frame(width: 9, height: 9).padding(.trailing, 2).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(Format.clean(group.name)).font(.headline).lineLimit(1)
-                Text(Format.clean(model.detail(group))).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                let detail = Text(Format.clean(model.detail(group))), branch = open ? nil : model.branches(group)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { detail; if let branch { BranchLabel(branch: branch) } }
+                    VStack(alignment: .leading, spacing: 1) { detail.help(Format.clean(model.detail(group))); if let branch { BranchLabel(branch: branch) } }
+                }
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
             Group {
@@ -53,12 +84,13 @@ struct SavedGroupRow: View {
             }
             .disabled(model.busy).fixedSize()
             Button("Env") { model.showEnv(group) }.buttonStyle(SoftButton(tone: .neutral, quiet: true)).fixedSize().help("Open an env file of this group in your editor. Nothing is started or stopped.")
-            Button { model.edit(group) } label: { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).frame(width: 14, height: 22).contentShape(Rectangle()) }
-                .buttonStyle(.plain).foregroundStyle(.secondary).disabled(model.busy).help("Edit").accessibilityLabel("Edit \(group.name)")
+            Button { model.edit(group) } label: { Image(systemName: "pencil").font(.system(size: 11, weight: .semibold)).frame(width: 12, height: 16) }
+                .buttonStyle(SoftButton(tone: .neutral, quiet: true)).fixedSize().disabled(model.busy).help("Edit group").accessibilityLabel("Edit \(group.name)")
+            Button { if open { model.collapsed.insert(group.id) } else { model.collapsed.remove(group.id) } } label: {
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 14, height: 22).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(.secondary).help(open ? "Hide servers" : "Show servers").accessibilityLabel("Servers of \(group.name)")
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.07)))
     }
     private var stop: some View { Button("Stop") { model.askStop(group) }.buttonStyle(SoftButton(tone: .danger, quiet: true)) }
     @ViewBuilder private func dot(_ s: GroupState) -> some View {
@@ -116,17 +148,20 @@ struct GroupChangeView: View {
             Text(Format.clean(change.starts == nil ? "Stop \(change.group.name)?" : froms.count == 1 ? "Switch from \(froms[0]) to \(change.group.name)?" : "Switch to \(change.group.name)?"))
                 .font(.headline).fixedSize(horizontal: false, vertical: true)
             SlimScrollView {
-                HStack(alignment: .top, spacing: 14) {
-                    column("Stops", stops, .danger, from: froms.count > 1 ? change.stops : [])
-                    if change.starts != nil { Divider(); column("Starts", starts, .good, from: []) }
+                VStack(alignment: .leading, spacing: 8) {
+                    // First, so they are seen without scrolling
+                    ForEach(change.blocked, id: \.server.id) { b in
+                        Label(Format.clean("\(b.server.name) can't start: port \(b.server.port) is used by \(b.owner), which stays on."), systemImage: "exclamationmark.triangle.fill")
+                            .labelStyle(TightLabel()).foregroundStyle(Tone.caution.color).fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(alignment: .top, spacing: 14) {
+                        column("Stops", stops, .danger, from: froms.count > 1 ? change.stops : [])
+                        if change.starts != nil { Divider(); column("Starts", starts, .good, from: []) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxHeight: 300).fixedSize(horizontal: false, vertical: true)
-            ForEach(change.blocked, id: \.server.id) { b in
-                Label(Format.clean("\(b.server.name) can't start: port \(b.server.port) is used by \(b.owner), which stays on."), systemImage: "exclamationmark.triangle.fill")
-                    .labelStyle(TightLabel()).foregroundStyle(Tone.caution.color).fixedSize(horizontal: false, vertical: true)
-            }
+            .frame(maxHeight: WindowSize.inside(340, around: 180)).fixedSize(horizontal: false, vertical: true)
             Text(Format.clean(stays)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
@@ -164,7 +199,7 @@ struct GroupProgressView: View {
             Text(Format.clean(progress.title)).font(.headline)
             Text(progress.text.isEmpty ? "\(done) of \(progress.lines.count) ready. The first start can take a minute." : progress.text).foregroundStyle(.secondary)
             SlimScrollView { VStack(spacing: 5) { ForEach(progress.lines, id: \.server.id) { ServerLine(server: $0.server, step: $0.step, stopping: stopping) } } }
-                .frame(maxHeight: 300).fixedSize(horizontal: false, vertical: true)
+                .frame(maxHeight: WindowSize.inside(300, around: 140)).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -199,7 +234,7 @@ struct GroupProblemView: View {
                     }
                 }
             }
-            .frame(maxHeight: 300).fixedSize(horizontal: false, vertical: true)
+            .frame(maxHeight: WindowSize.inside(300, around: 140)).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 Button("Close") { model.card = nil }.keyboardShortcut(.cancelAction).buttonStyle(SoftButton(tone: .neutral))
@@ -213,6 +248,9 @@ struct GroupProblemView: View {
 struct GroupEditor: View {
     @ObservedObject var model: AppModel
     @Binding var draft: GroupDraft
+    let room: CGFloat
+    /// An error or the delete question takes some of the space.
+    private var extra: CGFloat { (draft.error == nil ? 0 : 50) + (draft.confirmDelete ? 10 : 0) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -265,20 +303,29 @@ struct GroupEditor: View {
             SlimScrollView {
                 VStack(spacing: 6) { ForEach(draft.projects) { p in PickRow(project: p, chosen: draft.servers.first { $0.folder == p.folder }) { model.toggle(p) } } }.padding(.trailing, 12)
             }
-            .frame(maxHeight: 380).fixedSize(horizontal: false, vertical: true)
+            .frame(maxHeight: max(60, min(380, room - 190 - extra - (elsewhere.isEmpty ? 0 : 90)))).fixedSize(horizontal: false, vertical: true)
         }
         // Chosen from somewhere else
-        ForEach(draft.servers.filter { s in !draft.projects.contains { $0.folder == s.folder } }) { s in
-            Label(Format.clean("Also: \(Format.path(s.folder))"), systemImage: "checkmark").labelStyle(TightLabel()).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+        if !elsewhere.isEmpty {
+            SlimScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(elsewhere) { s in
+                        Label(Format.clean("Also: \(Format.path(s.folder))"), systemImage: "checkmark").labelStyle(TightLabel()).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 12)
+            }
+            .frame(maxHeight: 80).fixedSize(horizontal: false, vertical: true)
         }
     }
+    private var elsewhere: [GroupDraft.Server] { draft.servers.filter { s in !draft.projects.contains { $0.folder == s.folder } } }
 
     private var details: some View {
         SlimScrollView {
             VStack(spacing: 4) { ForEach($draft.servers) { $s in EditRow(server: $s, open: draft.open == s.id, toggle: { draft.open = draft.open == s.id ? nil : s.id }, remove: { let id = s.id; draft.servers.removeAll { $0.id == id } }) } }
                 .padding(.trailing, 10)
         }
-        .frame(maxHeight: 460).fixedSize(horizontal: false, vertical: true)
+        .frame(maxHeight: max(60, min(460, room - 130 - extra))).fixedSize(horizontal: false, vertical: true)
     }
 }
 

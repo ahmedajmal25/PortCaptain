@@ -36,6 +36,8 @@ struct Stopped: Identifiable {
     var id: String { listener.id }
 }
 
+enum Tab: String { case running, groups }
+
 enum PortAnswer: Equatable { case free(Int), message(String) }
 
 @MainActor final class AppModel: ObservableObject {
@@ -55,6 +57,11 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
     @Published var toast: (text: String, ok: Bool)?
     @Published var stopped: [Stopped] = []
     @Published var serverGroups: [ServerGroup] = []
+    @Published var tab = Tab.running { didSet { if tab != oldValue { defaults.set(tab.rawValue, forKey: "tab") } } }
+    /// Groups whose servers are hidden
+    @Published var collapsed: Set<UUID> = []
+    /// The branch of each folder in a group, also while nothing runs there
+    @Published var checkouts: [String: Checkout] = [:]
     @Published var draft: GroupDraft?
     @Published var busyGroup: UUID?
     @Published var envPanel: EnvPanel?
@@ -88,6 +95,7 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
         self.groupStore = groupStore; self.defaults = defaults
         stopper = Stopper(scanner: scanner)
         do { serverGroups = try groupStore.load() } catch { card = .problem(error.localizedDescription) }
+        tab = defaults.string(forKey: "tab").flatMap(Tab.init) ?? .running
         loginStatus = SMAppService.mainApp.status
         if UserDefaults.standard.bool(forKey: "hotKey") { setHotKey(true) }
         restartLoop()
@@ -147,6 +155,17 @@ enum PortAnswer: Equatable { case free(Int), message(String) }
         case .failure(let e): error = e.localizedDescription
         }
         checkSearchedPort()
+        await readBranches()
+    }
+
+    /// Reads which branch is checked out, without running git.
+    func readBranches() async {
+        let folders = Set(serverGroups.flatMap(\.servers).map(\.folder))
+        let found = await background(scanQueue) { () -> [String: Checkout] in
+            let d = ProjectDetector()
+            return Dictionary(uniqueKeysWithValues: folders.map { ($0, d.checkout(folder: $0)) })
+        }
+        if case .success(let c) = found, c != checkouts { checkouts = c }
     }
 
     // MARK: list

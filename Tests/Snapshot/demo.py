@@ -1,4 +1,4 @@
-"""Puts the demo scenes from `make snapshots` together as docs/groups-demo.gif. Needs Pillow: `make demo`"""
+"""Puts the demo scenes from `make snapshots` together as docs/switch-demo.gif. Needs Pillow: `make demo`"""
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
@@ -43,7 +43,7 @@ def click(scene, caption, at):
     still = base(scene, caption)
     for c in (0.3, 0.65, 1): frames.append(pointer(still, at, c)); times.append(70)
 
-START, SWITCH, CONFIRM, ENV, FILE = (430, 700), (634, 364), (698, 482), (750, 492), (732, 290)
+START, SWITCH, CONFIRM, ENV, FILE = (430, 760), (553, 483), (697, 483), (670, 612), (731, 291)
 groups, ask, work, done, env, opened = ("Projects that belong together", "See what stops and what starts", "One click switches everything",
                                         "Ready to work", "Need an env file?", "It opens in VS Code")
 hold(1, groups, START, 1700); move(1, groups, START, SWITCH); hold(1, groups, SWITCH, 300); click(1, groups, SWITCH)

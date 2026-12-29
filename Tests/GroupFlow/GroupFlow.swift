@@ -127,6 +127,20 @@ import PortCore
         try? await Task.sleep(for: .seconds(6))
         check("starting again at once is not reported as taken", success()?.hasPrefix("Kitchen is running") == true && m.state(group("Kitchen")) == .running)
 
+        // Branches, also of servers that don't run, and the tab
+        let git = dir + "/projects/demo/.git", folder = dir + "/projects/demo"
+        func head(_ s: String) { try! s.write(toFile: git + "/HEAD", atomically: true, encoding: .utf8) }
+        await m.refresh()
+        check("no Git means unknown", m.checkouts[folder] == .unknown)
+        try fm.createDirectory(atPath: git, withIntermediateDirectories: true)
+        head("ref: refs/heads/feature/one\n"); await m.refresh()
+        check("the branch of a saved server shows", m.checkouts[folder] == .branch("feature/one"))
+        head("ref: refs/heads/main\n"); await m.refresh()
+        check("another branch shows after a checkout", m.checkouts[folder] == .branch("main") && m.running(group("Demo").servers[0]).map { $0.project?.branch == "main" } != false)
+        try fm.removeItem(atPath: git)
+        m.tab = .running; m.tab = .groups
+        check("the tab is remembered", AppModel(groupStore: store, defaults: defaults).tab == .groups)
+
         // Problems. The port of "outsider" is taken; "broken" ends; "silent" never opens; "wrong" opens another port.
         let made = await make("Bad", ["broken", "silent", "wrong", "demo", "garden-web"]) { d in
             d.servers.removeAll { $0.name == "garden-web" }

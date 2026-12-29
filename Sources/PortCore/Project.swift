@@ -24,6 +24,14 @@ public struct ProjectInfo: Hashable, Codable, Sendable {
     }
 }
 
+/// What is checked out in a folder
+public enum Checkout: Equatable, Sendable {
+    case branch(String)
+    /// Not in Git, or its branch can't be read
+    case unknown
+    case folderMissing
+}
+
 public struct ProjectDetector {
     static let markers = ["package.json", ".git", "pyproject.toml", "Cargo.toml", "go.mod", "Gemfile", "composer.json",
                           "requirements.txt", "manage.py", "pom.xml", "build.gradle", "build.gradle.kts", "deno.json",
@@ -71,6 +79,12 @@ public struct ProjectDetector {
         // "@shop/web" inside "shop" reads better as "shop / web"
         let short = packageName.hasPrefix("@") ? (packageName.split(separator: "/").last.map(String.init) ?? packageName) : packageName
         return ProjectInfo(name: "\(repo) / \(short)", groupName: repo, folder: package, root: root, branch: branch, hasMarker: true)
+    }
+
+    public func checkout(folder: String) -> Checkout {
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: folder, isDirectory: &isDir), isDir.boolValue else { return .folderMissing }
+        return detect(folder: folder)?.branch.map(Checkout.branch) ?? .unknown
     }
 
     private func plainFolder(_ cwd: String) -> ProjectInfo? {

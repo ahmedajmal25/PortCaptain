@@ -64,6 +64,9 @@ final class TempDir {
         t.file("d/.git/HEAD", "0123456789abcdef0123456789abcdef01234567\n")
         #expect(ProjectDetector().detect(folder: t.path + "/w")?.branch == "fix")
         #expect(ProjectDetector().detect(folder: t.path + "/d")?.branch == "detached at 0123456")
+        #expect(ProjectDetector().checkout(folder: t.path + "/w") == .branch("fix"))
+        #expect(ProjectDetector().checkout(folder: t.path + "/gone") == .folderMissing)
+        #expect(ProjectDetector().checkout(folder: t.dir("plain")) == .unknown)
     }
     @Test func homeFolderRepoIsNotAProject() throws {
         t.file("home/.git/HEAD", "ref: refs/heads/main"); t.file("home/package.json", #"{"name":"home"}"#)

@@ -2,12 +2,12 @@
 
 **Your coding tools leave servers running. See who started each one, and stop only the right one.**
 
-<img src="docs/groups-demo.gif" width="440" alt="Demo: one click switches from the Shop group to the Travel site group. PortCaptain lists what stops and starts, starts the three servers, and then opens an env file in VS Code.">
+<img src="docs/switch-demo.gif" width="440" alt="Demo: one click switches from the Shop group to the Travel site group. PortCaptain lists what stops and starts, starts the three servers, and then opens an env file in VS Code.">
 
 A native macOS menu bar app and a command, `port`. For every dev server it shows the project, folder, branch, uptime, memory and the tool that started it, such as an AI coding agent, Cursor, VS Code, Windsurf, Zed, JetBrains or a terminal.
 
 - **Careful:** right before a stop it checks that the process is still the one you saw. It never stops macOS, Docker itself, your editor, your terminal or a running agent session.
-- **Groups:** save the projects that belong together, then start or stop all of them at once, or switch from one group to another.
+- **Groups:** save the projects that belong together, then start or stop all of them at once, or switch from one group to another. See which branch each one is on.
 - **Env files:** open the env file of any project in VS Code or Cursor, and see when a running server hasn't read your change yet.
 - **Undo:** start a stopped server again with the same command, folder and settings.
 - **Handles nodemon:** stops the watcher too, so the server doesn't come straight back.
@@ -60,15 +60,22 @@ If you installed with Homebrew, remove it with `brew uninstall --zap --cask port
 ## App
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/main-dark.png">
-  <img src="docs/main-light.png" width="440" alt="The PortCaptain window: two saved groups with Start, Stop and Switch, then dev servers grouped by project, each with its port, uptime, branch, folder, the tool that started it, and memory use">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/tab-running-dark.png">
+  <img src="docs/tab-running-light.png" width="440" alt="The Running tab: dev servers grouped by project, each with its port, uptime, branch, folder, the tool that started it, and memory use">
 </picture>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/env-dark.png">
-  <img src="docs/env-light.png" width="440" alt="The env files of a group: each project with a button for its env file">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/tab-groups-dark.png">
+  <img src="docs/tab-groups-light.png" width="440" alt="The Groups tab: two saved groups with Start, Stop, Switch and Env, and each server with its port, name and branch">
 </picture>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/env-list-dark.png">
+  <img src="docs/env-list-light.png" width="440" alt="The env files of a group: each project with a button for its env file">
+</picture>
+
+- The "Running" tab lists the servers that run now, the "Groups" tab your saved groups. The app remembers which one you used last. A search always looks through the running servers.
+- Both tabs show the branch each project is on, for groups also while nothing runs.
 - "New group" saves projects that belong together. Tick them in a folder, or take the servers that run now. Ports come from each project's start command or `.env` file and can be changed.
 - "Start" runs what isn't running yet and stops nothing. "Switch" stops the other groups first, after showing the full list. A server that both groups have keeps running, and so do databases and servers in no group.
 - If a server of a group fails, the app shows its last output, and the others keep running. A port used by something else is reported, never taken.
